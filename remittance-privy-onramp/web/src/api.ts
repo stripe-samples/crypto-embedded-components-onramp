@@ -124,7 +124,6 @@ export function getTransactionLimits(
 export function createRemittance(params: {
   paymentToken: string;
   walletAddress: string;
-  customerId: string;
   authToken: string;
   destinationNetwork: string;
   sourceAmount: number;
@@ -144,7 +143,6 @@ export function createRemittance(params: {
       destination_networks: [params.destinationNetwork],
       wallet_address: params.walletAddress,
       payout_destination_address: params.payoutDestinationAddress,
-      crypto_customer_id: params.customerId,
       customer_ip_address: '127.0.0.1',
     },
     params.authToken,
