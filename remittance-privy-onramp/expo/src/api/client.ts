@@ -275,7 +275,6 @@ export async function getOnrampCustomer(
 export async function createRemittance(params: {
   paymentToken: string;
   walletAddress: string;
-  customerId: string;
   authToken: string;
   destinationNetwork: string;
   sourceAmount: number;
@@ -295,7 +294,6 @@ export async function createRemittance(params: {
       destination_networks: [params.destinationNetwork],
       wallet_address: params.walletAddress,
       payout_destination_address: params.payoutDestinationAddress,
-      crypto_customer_id: params.customerId,
       customer_ip_address: '127.0.0.1',
     },
     params.authToken,

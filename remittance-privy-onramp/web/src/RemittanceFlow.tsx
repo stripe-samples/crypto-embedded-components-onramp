@@ -644,7 +644,6 @@ export default function RemittanceFlow() {
       const created = await createRemittance({
         paymentToken,
         walletAddress,
-        customerId,
         authToken,
         destinationNetwork: walletNetwork,
         sourceAmount: amount,

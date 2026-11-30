@@ -667,7 +667,6 @@ export default function PaymentMethodScreen({ navigation, route }: Props) {
       const remittanceResult = await createRemittance({
         paymentToken: cryptoPaymentToken,
         walletAddress,
-        customerId,
         authToken,
         destinationNetwork: network,
         sourceAmount: amount,
