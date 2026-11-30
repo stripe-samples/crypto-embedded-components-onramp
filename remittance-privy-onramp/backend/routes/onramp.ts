@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import * as db from '../db/store.js';
 import { stripeCallWithRetry, toUserError } from '../utils/stripeApiHelper.js';
 import { errorMessage } from '../utils/errors.js';
+import { isCryptoCustomerId } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -20,8 +21,16 @@ router.get('/onramp/customer/:customerId', async (req: Request, res: Response) =
     const record = await db.getRecord(user.privyUserId);
     if (!record) return res.status(404).json({ error: 'User not found' });
 
+    const customerId = req.params.customerId;
+    if (!isCryptoCustomerId(customerId)) {
+      return res.status(400).json({ error: 'Invalid crypto customer ID' });
+    }
+    if (customerId !== record.cryptoCustomerId) {
+      return res.status(403).json({ error: 'Crypto customer does not belong to the authenticated user' });
+    }
+
     const { response, data } = await stripeCallWithRetry(
-      `/crypto/customers/${req.params.customerId}`,
+      `/crypto/customers/${encodeURIComponent(customerId)}`,
       new URLSearchParams(),
       record,
       'GET',
