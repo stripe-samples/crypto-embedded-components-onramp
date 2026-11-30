@@ -11,6 +11,7 @@ import * as db from '../db/store.js';
 import { stripeCallWithRetry, toUserError } from '../utils/stripeApiHelper.js';
 import { errorMessage } from '../utils/errors.js';
 import { getPrivyClient } from '../utils/privy.js';
+import { isCryptoCustomerId, isRemittanceId } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -181,7 +182,12 @@ async function requireOwnedRemittance(req: Request, res: Response) {
     return null;
   }
 
-  const remittanceId = String(req.params.remittanceId);
+  const remittanceId = req.params.remittanceId;
+  if (!isRemittanceId(remittanceId)) {
+    res.status(400).json({ error: 'Invalid remittance ID' });
+    return null;
+  }
+
   const record = await db.getRemittance(remittanceId);
   if (!record) {
     res.status(404).json({ error: 'Remittance not found' });
@@ -258,10 +264,13 @@ router.post('/remittances', async (req: Request, res: Response) => {
 
     const record = await db.getRecord(user.privyUserId);
     if (!record) return res.status(404).json({ error: 'User not found' });
+    if (!isCryptoCustomerId(record.cryptoCustomerId)) {
+      return res.status(400).json({ error: 'Authorize with Link before creating a remittance' });
+    }
     const {
       payment_token, source_amount, source_currency,
       destination_currency, destination_network, destination_networks,
-      wallet_address, crypto_customer_id, customer_ip_address, settlement_speed,
+      wallet_address, customer_ip_address, settlement_speed,
       payout_destination_address,
     } = req.body;
 
@@ -290,7 +299,7 @@ router.post('/remittances', async (req: Request, res: Response) => {
     body.append('destination_currency', destination_currency);
     body.append('destination_network', destination_network);
     body.append('wallet_address', wallet_address);
-    body.append('crypto_customer_id', crypto_customer_id);
+    body.append('crypto_customer_id', record.cryptoCustomerId);
     body.append('customer_ip_address', customer_ip_address);
     if (settlement_speed) body.append('settlement_speed', settlement_speed);
     const nets: string[] = destination_networks ?? [destination_network];
@@ -466,12 +475,13 @@ router.post('/webhooks/stripe', async (req: Request, res: Response) => {
 });
 
 router.post('/remittances/:remittanceId/transfer', async (req: Request, res: Response) => {
-  const remittanceId = String(req.params.remittanceId);
+  let remittanceId: string | undefined;
   let transferClaimed = false;
   try {
     const result = await requireOwnedRemittance(req, res);
     if (!result) return;
     const { record } = result;
+    remittanceId = record.id;
 
     const { amount, currency } = req.body;
     if ((currency ?? '').toLowerCase() !== 'usdc') {
@@ -549,7 +559,7 @@ router.post('/remittances/:remittanceId/transfer', async (req: Request, res: Res
     const parsedError = parseNestedPrivyError(errorMessage(err));
     const message = parsedError.message;
     console.error('[remittance] payout transfer failed:', errorDetails(err));
-    const record = transferClaimed ? await db.getRemittance(remittanceId) : undefined;
+    const record = transferClaimed && remittanceId ? await db.getRemittance(remittanceId) : undefined;
     if (record) {
       await db.updateRemittance(record.id, {
         status: 'transfer_failed',

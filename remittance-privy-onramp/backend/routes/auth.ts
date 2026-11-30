@@ -3,6 +3,7 @@ import fetch from 'node-fetch';
 import * as db from '../db/store.js';
 import { LINK_API, STRIPE_SECRET_KEY, linkPost, type StripeApiData } from '../utils/stripeApiHelper.js';
 import { errorMessage } from '../utils/errors.js';
+import { isCryptoCustomerId } from '../utils/validation.js';
 
 const router = express.Router();
 
@@ -56,6 +57,10 @@ router.post('/save_user', async (req: Request, res: Response) => {
     if (!user) return res.status(401).json({ error: 'Unauthorized' });
 
     const { crypto_customer_id } = req.body;
+    if (!isCryptoCustomerId(crypto_customer_id)) {
+      return res.status(400).json({ error: 'Invalid crypto customer ID' });
+    }
+
     const record = await db.getRecord(user.privyUserId);
     if (!record) return res.status(404).json({ error: 'User not found' });
 
