@@ -55,14 +55,13 @@ type RawCustomer = Omit<CustomerKycData, "kyc_level">;
 
 type CreateSessionParams = {
   crypto_customer_id: string;
-  payment_token: string;
   source_currency: string;
   destination_currency: string;
   source_amount: string;
   wallet_address: string;
   destination_network: string;
   fee_responsibility?: "merchant";
-};
+} & ({ payment_token: string } | { payment_method: string });
 
 const authorizationErrorCodes = new Set([
   "invalid_session_token",
@@ -204,6 +203,13 @@ export class OnrampApi {
     const queryString = query.toString();
     const suffix = queryString ? `?${queryString}` : "";
     return this.authenticatedRequest(`/onramp/limits${suffix}`);
+  }
+
+  createNetworkTokenPaymentMethod(details: FormData): Promise<{ id: string }> {
+    return this.authenticatedRequest("/onramp/network-token-payment-methods", {
+      method: "POST",
+      body: JSON.stringify(Object.fromEntries(details)),
+    });
   }
 
   createSession(params: CreateSessionParams): Promise<OnrampSession> {

@@ -69,6 +69,77 @@ describe('onramp session routes', () => {
     );
   });
 
+  const networkTokenDetails = {
+    number: '4242424242424242', token_expiry: '2032-06',
+    last4: '1234', card_expiry: '2030-12',
+    name: 'Test Buyer', line1: '1 Test Street', city: 'Test City',
+    state: 'CA', postal_code: '94105', country: 'US',
+  };
+  const purchase = {
+    crypto_customer_id: 'crc_example', destination_currency: 'eth',
+    destination_network: 'ethereum', source_amount: '10', source_currency: 'usd',
+    wallet_address: '0x1234', payment_method: 'pm_example',
+  };
+
+  it('creates a test PM with the merchant key, returning only its ID', async () => {
+    const result = await request(app).post('/onramp/network-token-payment-methods')
+      .set('Authorization', `Bearer ${await sessionToken()}`).send(networkTokenDetails);
+    expect(result.status).toBe(200);
+    expect(result.body).toEqual({ id: 'pm_example' });
+    expect(stripe.stripeFactory).toHaveBeenCalledWith(testConfig.testMode.secretKey);
+    expect(stripe.createPaymentMethod).toHaveBeenCalledWith({
+      type: 'card', metadata: { demo_crypto_customer: 'crc_example' },
+      card: { last4: '1234', exp_month: 12, exp_year: 2030,
+        network_token: { number: networkTokenDetails.number, exp_month: 6, exp_year: 2032 } },
+      billing_details: { name: 'Test Buyer', address: {
+        line1: '1 Test Street', city: 'Test City', state: 'CA', postal_code: '94105', country: 'US',
+      } },
+    });
+  });
+
+  it('rejects live-mode token creation before sending the card data to Stripe', async () => {
+    const liveApp = createApp({ ...testConfig, liveMode: { secretKey: 'sk_live_example', publishableKey: 'pk_live_example' } },
+      { fetch: fetchImplementation, stripeFactory: stripe.stripeFactory });
+    const token = await jwt.issueSessionToken({ authIntentId: 'lai_example', cryptoCustomerId: 'crc_example', mode: 'live' });
+    const result = await request(liveApp).post('/onramp/network-token-payment-methods')
+      .set('Authorization', `Bearer ${token}`).send(networkTokenDetails);
+    expect(result.status).toBe(400);
+    expect(stripe.createPaymentMethod).not.toHaveBeenCalled();
+  });
+
+  it.each(['visa', 'mastercard'])('checks out a %s merchant network token', async (brand) => {
+    const auth = `Bearer ${await sessionToken()}`;
+    const pm = await stripe.retrievePaymentMethod();
+    stripe.retrievePaymentMethod.mockResolvedValueOnce({ ...pm, card: { ...pm.card, brand } });
+    const created = await request(app).post('/onramp/sessions').set('Authorization', auth).send(purchase);
+    expect(created.status).toBe(200);
+    const [createParams] = vi.mocked(stripe.stripeFactory().crypto.onrampSessions.create).mock.calls[0]!;
+    expect(createParams).toMatchObject({ payment_method: pm.id, metadata: { demo_network_token_brand: brand } });
+    expect(createParams).not.toHaveProperty('payment_token');
+
+    stripe.retrieveOnrampSession.mockResolvedValueOnce({
+      ...await stripe.retrieveOnrampSession(), metadata: { demo_network_token_brand: brand },
+    });
+    const result = await request(app).post('/onramp/sessions/cos_example/checkout').set('Authorization', auth).send({});
+    expect(result.status).toBe(200);
+    const [, checkoutParams] = vi.mocked(stripe.stripeFactory().crypto.onrampSessions.checkout).mock.calls[0]!;
+    expect(checkoutParams).toHaveProperty('payment_method_options.card.network_token', {
+      cryptogram: 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      ...(brand === 'visa' ? { electronic_commerce_indicator: '05' } : {}),
+    });
+  });
+
+  it.each(['ordinary card', 'another customer'])('rejects a PM for %s', async (reason) => {
+    const pm = await stripe.retrievePaymentMethod();
+    stripe.retrievePaymentMethod.mockResolvedValueOnce(reason === 'ordinary card'
+      ? { ...pm, card: { ...pm.card, network_token: null } }
+      : { ...pm, metadata: { demo_crypto_customer: 'crc_other' } });
+    const result = await request(app).post('/onramp/sessions')
+      .set('Authorization', `Bearer ${await sessionToken()}`).send(purchase);
+    expect(result.status).toBe(400);
+    expect(stripe.createOnrampSession).not.toHaveBeenCalled();
+  });
+
   it('rejects customer and server-context overrides', async () => {
     const response = await request(app)
       .post('/onramp/sessions')

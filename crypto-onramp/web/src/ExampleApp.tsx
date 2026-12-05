@@ -610,6 +610,7 @@ const ExampleAppInner: React.FC<{
       paymentMethodTypes: string[],
       wallets: { applePay: "auto" | "always" | "never"; googlePay: "auto" | "always" | "never" },
     ): Promise<HTMLElement> => {
+      setCryptoPaymentToken(null);
       const options: CollectPaymentMethodOptions = {
         payment_method_types: paymentMethodTypes,
         wallets,
@@ -673,7 +674,7 @@ const ExampleAppInner: React.FC<{
           },
         );
         if (!result.successful) {
-          surfaceError("Checkout failed");
+          throw new Error("Checkout did not complete.");
         }
       } catch (e) {
         if (e instanceof Error && e.message === 'wallet_ownership_verification_required') {
@@ -681,6 +682,7 @@ const ExampleAppInner: React.FC<{
           return { code: 'wallet_ownership_required' };
         }
         surfaceError("Checkout error", e);
+        throw e;
       } finally {
         setLoading(false);
       }
@@ -689,8 +691,10 @@ const ExampleAppInner: React.FC<{
   );
 
   const handleAddFunds = useCallback(
-    async (amount: string, destinationCurrency: string, sourceCurrency: string = "usd") => {
-      if (!cryptoCustomerId || !cryptoPaymentToken || !selectedWallet || !selectedWalletNetwork) return null;
+    async (amount: string, destinationCurrency: string, sourceCurrency: string = "usd", paymentMethod?: string) => {
+      const payment = paymentMethod ? { payment_method: paymentMethod }
+        : cryptoPaymentToken ? { payment_token: cryptoPaymentToken } : null;
+      if (!cryptoCustomerId || !payment || !selectedWallet || !selectedWalletNetwork) return null;
       setLoading(true);
       setError(null);
       log(
@@ -700,7 +704,7 @@ const ExampleAppInner: React.FC<{
       try {
         const data = await api.createSession({
             crypto_customer_id: cryptoCustomerId,
-            payment_token: cryptoPaymentToken,
+            ...payment,
             source_currency: sourceCurrency,
             destination_currency: destinationCurrency,
             source_amount: amount,

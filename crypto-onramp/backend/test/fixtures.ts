@@ -98,6 +98,12 @@ export function createMockStripeFactory() {
     },
     livemode: false,
   }));
+  const createPaymentMethod = vi.fn(async () => ({ id: 'pm_example' }));
+  const retrievePaymentMethod = vi.fn(async () => ({
+    id: 'pm_example', type: 'card', livemode: false,
+    card: { brand: 'visa', network_token: {} as object | null },
+    metadata: { demo_crypto_customer: 'crc_example' },
+  }));
   const onrampSession = () => ({
     client_secret: 'cos_example_secret_example',
     created: 1_795_555_200,
@@ -105,7 +111,7 @@ export function createMockStripeFactory() {
     id: 'cos_example',
     kyc_details_provided: true,
     livemode: false,
-    metadata: null,
+    metadata: null as Record<string, string> | null,
     object: 'crypto.onramp_session' as const,
     redirect_url: null,
     status: 'requires_payment',
@@ -132,6 +138,7 @@ export function createMockStripeFactory() {
   const stripeFactory = vi.fn(
     () =>
       ({
+        paymentMethods: { create: createPaymentMethod, retrieve: retrievePaymentMethod },
         crypto: {
           customers: {
             listConsumerWallets,
@@ -151,6 +158,8 @@ export function createMockStripeFactory() {
 
   return {
     checkoutOnrampSession,
+    createPaymentMethod,
+    retrievePaymentMethod,
     createOnrampSession,
     listConsumerWallets,
     listPaymentTokens,
