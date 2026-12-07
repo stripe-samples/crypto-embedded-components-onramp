@@ -387,22 +387,32 @@ const ExampleAppInner: React.FC<{
         const authenticateResult = await onramp.authenticate(
           authIntentId,
           async (result) => {
+            setAuthenticationElement(null);
             log(
               `Authentication result: ${result.result}. CryptoCustomerId: ${result.crypto_customer_id}`,
             );
             if (result.crypto_customer_id) {
               if (flowToken) {
-                const token = await api.completeAuthIntent(
-                  flowToken,
-                  result.crypto_customer_id,
-                );
-                setSessionToken(token);
+                try {
+                  const token = await api.completeAuthIntent(
+                    flowToken,
+                    result.crypto_customer_id,
+                  );
+                  setSessionToken(token);
+                } catch (error) {
+                  setSdkAuthStatus("failed");
+                  if (isAuthorizationRequiredError(error)) {
+                    setAuthorizationRequired(true);
+                  } else {
+                    surfaceError("Could not finish Link sign-in", error);
+                  }
+                  return;
+                }
               }
               setSdkAuthStatus("authenticated");
             } else {
               setSdkAuthStatus("failed");
             }
-            setAuthenticationElement(null);
           },
         );
         if (authenticateResult) {

@@ -40,6 +40,11 @@ function stripeApiError(error: unknown, scope?: ResourceScope): ApiError {
         stripeErrorCode(error) ?? 'invalid_request',
         'The request parameters were rejected.',
       );
+    case 402:
+      if (stripeErrorCode(error) === 'authentication_required') {
+        return new ApiError(402, 'authentication_required', 'This payment requires authentication.');
+      }
+      break;
     case 403:
     case 404:
       if (scope === 'customer') {

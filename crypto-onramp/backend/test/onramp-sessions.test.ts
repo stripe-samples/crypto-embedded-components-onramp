@@ -270,6 +270,23 @@ describe('onramp session routes', () => {
     );
   });
 
+  it('reports an authentication soft decline without exposing the upstream error', async () => {
+    stripe.checkoutOnrampSession.mockRejectedValueOnce(Object.assign(
+      new Error('Provider detail must not be returned'),
+      { statusCode: 402, code: 'authentication_required', decline_code: 'authentication_not_handled' },
+    ));
+    const response = await request(app)
+      .post('/onramp/sessions/cos_example/checkout')
+      .set('Authorization', `Bearer ${await sessionToken()}`)
+      .send({});
+
+    expect(response.status).toBe(402);
+    expect(response.body).toEqual({
+      error: { code: 'authentication_required', message: 'This payment requires authentication.' },
+    });
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
+  });
+
   it.each([
     'cos_example/other',
     'cos_example\\other',
