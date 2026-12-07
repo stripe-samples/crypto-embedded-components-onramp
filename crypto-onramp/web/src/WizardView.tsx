@@ -83,6 +83,7 @@ export type WizardViewProps = {
   kycTiers: KycTier[];
   limitSource: "api" | "local";
   walletOwnershipVerification: boolean;
+  payWithNetworkToken: boolean;
   log: (event: string, detail?: string) => void;
 };
 
@@ -245,8 +246,10 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
   // Step 3: track which payment method types the user selected
   const [collectedPaymentTypes, setCollectedPaymentTypes] = useState<string[]>([]);
 
+  const showNetworkToken = props.payWithNetworkToken && !livemode && props.kycRegion === "us";
   const networkTokenSelected = collectedPaymentTypes[0] === "network_token";
-  const [networkTokenPm, setNetworkTokenPm] = useState<string>();
+  const [savedNetworkTokenPm, setNetworkTokenPm] = useState<string>();
+  const networkTokenPm = showNetworkToken && networkTokenSelected ? savedNetworkTokenPm : undefined;
   const [collectingPayment, setCollectingPayment] = useState(false);
 
   // Tracks which tier the user was at when they triggered the step-up from the Buy
@@ -391,6 +394,17 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
       setFade(true);
     }, 150);
   }, []);
+
+  useEffect(() => {
+    if (showNetworkToken || !networkTokenSelected) return;
+    setCollectedPaymentTypes([]);
+    setNetworkTokenPm(undefined);
+    if (buySubStep === "polling" || buySubStep === "result") return;
+    setSession(null);
+    setBuySubStep("amount");
+    setStepUpFromTier(null);
+    if (step === 4) goTo(3);
+  }, [showNetworkToken, networkTokenSelected, buySubStep, step, goTo]);
 
   // Step-up completion detector.
   //
@@ -1388,7 +1402,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                 { label: "Card", types: ["card"] },
                 { label: "Bank", types: ["us_bank_account"] },
                 { label: "All", types: ["card", "us_bank_account"] },
-                ...(!livemode && props.kycRegion === "us"
+                ...(showNetworkToken
                   ? [{ label: "Network Token", types: ["network_token"] }]
                   : []),
               ].map(({ label, types }) => (
@@ -1438,7 +1452,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                   : `1px dashed ${colors.borderSubtle}`,
               }}
             />
-            {networkTokenSelected && (networkTokenPm ? (
+            {showNetworkToken && networkTokenSelected && (networkTokenPm ? (
               <Alert severity="success">Network token payment method ready.</Alert>
             ) : (
               <NetworkTokenForm darkMode={props.darkMode} busy={collectingPayment} onSubmit={async (details) => {
@@ -1559,7 +1573,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                   setSession(null);
                   setCheckoutResult(null);
                   setBuySubStep("amount");
-                  if (networkTokenSelected) {
+                  if (networkTokenSelected || !props.cryptoPaymentToken) {
                     setNetworkTokenPm(undefined);
                     goTo(3);
                   }

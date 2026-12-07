@@ -742,6 +742,7 @@ const ExampleAppInner: React.FC<{
   );
 
   const [walletOwnershipVerification, setWalletOwnershipVerification] = useState(true);
+  const [payWithNetworkToken, setPayWithNetworkToken] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const t = getTheme(darkMode);
   const c = t.colors;
@@ -929,6 +930,25 @@ const ExampleAppInner: React.FC<{
             <FormControlLabel
               control={
                 <Switch
+                  checked={payWithNetworkToken}
+                  disabled={livemode || loading}
+                  onChange={(e) => setPayWithNetworkToken(e.target.checked)}
+                  size="small"
+                  sx={{
+                    "& .MuiSwitch-switchBase.Mui-checked": { color: c.accent },
+                    "& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track": { bgcolor: c.accent },
+                  }}
+                />
+              }
+              label={
+                <Typography sx={{ color: c.textSecondary, fontSize: "0.8rem" }}>
+                  Pay with Network Token
+                </Typography>
+              }
+            />
+            <FormControlLabel
+              control={
+                <Switch
                   checked={feeResponsibility === "merchant"}
                   onChange={(e) =>
                     setFeeResponsibility(e.target.checked ? "merchant" : "consumer")
@@ -1025,6 +1045,7 @@ const ExampleAppInner: React.FC<{
             kycTiers={kycTiers}
             limitSource={limitSource}
             walletOwnershipVerification={walletOwnershipVerification}
+            payWithNetworkToken={payWithNetworkToken}
             log={log}
           />
         ) : (
