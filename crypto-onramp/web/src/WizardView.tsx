@@ -399,6 +399,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
     if (showNetworkToken || !networkTokenSelected) return;
     setCollectedPaymentTypes([]);
     setNetworkTokenPm(undefined);
+    // Turning off Network Token should not interrupt polling or hide the payment result.
     if (buySubStep === "polling" || buySubStep === "result") return;
     setSession(null);
     setBuySubStep("amount");
@@ -1413,10 +1414,13 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                     if (!paymentRef.current) return;
                     paymentRef.current.innerHTML = "";
                     setCollectedPaymentTypes(types);
-                    setNetworkTokenPm(undefined);
-                    setSession(null);
-                    setBuySubStep("amount");
-                    if (types[0] === "network_token") {
+                    const selectingNetworkToken = types[0] === "network_token";
+                    if (selectingNetworkToken !== networkTokenSelected) {
+                      setNetworkTokenPm(undefined);
+                      setSession(null);
+                      setBuySubStep("amount");
+                    }
+                    if (selectingNetworkToken) {
                       setSourceCurrency("usd");
                       setPayMounted(false);
                       return;
