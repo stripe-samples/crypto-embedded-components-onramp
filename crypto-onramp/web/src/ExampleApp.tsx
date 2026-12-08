@@ -222,6 +222,11 @@ const ExampleAppInner: React.FC<{
   const [accountStatus, setAccountStatus] = useState<AccountStatus>("idle");
   const [authorizationRequired, setAuthorizationRequired] = useState(false);
   const [cryptoPaymentToken, setCryptoPaymentToken] = useState<string | null>();
+  const paymentCollection = useRef(0);
+  const clearPaymentToken = useCallback(() => {
+    paymentCollection.current++;
+    setCryptoPaymentToken(null);
+  }, []);
   const [sessionTokenInput, setSessionTokenInput] = useState(
     sessionToken ?? "",
   );
@@ -296,7 +301,7 @@ const ExampleAppInner: React.FC<{
     setAuthenticationElement(null);
     setAccountStatus("idle");
     setAuthorizationRequired(false);
-    setCryptoPaymentToken(null);
+    clearPaymentToken();
     setSelectedWallet(null);
     setSelectedWalletNetwork(null);
     setKYCLevel("REQUIRES_KYC");
@@ -305,7 +310,7 @@ const ExampleAppInner: React.FC<{
     setKycRegion(null);
     setProvidedFields([]);
     setPolling(false);
-  }, []);
+  }, [clearPaymentToken]);
 
   const clearSession = useCallback(() => {
     setSessionToken();
@@ -380,7 +385,7 @@ const ExampleAppInner: React.FC<{
           : "Restoring Link authentication...",
       );
       setSdkAuthStatus("authenticating");
-      setCryptoPaymentToken(null);
+      clearPaymentToken();
       setSelectedWallet(null);
       setSelectedWalletNetwork(null);
       try {
@@ -413,7 +418,7 @@ const ExampleAppInner: React.FC<{
         surfaceError("Authentication error", e);
       }
     },
-    [api, log, onramp, setSessionToken, surfaceError],
+    [api, clearPaymentToken, log, onramp, setSessionToken, surfaceError],
   );
 
   const handleCheckAccount = useCallback(
@@ -610,6 +615,8 @@ const ExampleAppInner: React.FC<{
       paymentMethodTypes: string[],
       wallets: { applePay: "auto" | "always" | "never"; googlePay: "auto" | "always" | "never" },
     ): Promise<HTMLElement> => {
+      clearPaymentToken();
+      const collection = paymentCollection.current;
       const options: CollectPaymentMethodOptions = {
         payment_method_types: paymentMethodTypes,
         wallets,
@@ -619,16 +626,14 @@ const ExampleAppInner: React.FC<{
         `types=${paymentMethodTypes.join(",")}, applePay=${wallets.applePay}, googlePay=${wallets.googlePay}`,
       );
       const element = await onramp.collectPaymentMethod(options, (request) => {
-        log(
-          "Payment method collected",
-          `cryptoPaymentToken=${request.cryptoPaymentToken}`,
-        );
+        if (collection !== paymentCollection.current) return;
+        log("Payment method collected");
         setCryptoPaymentToken(request.cryptoPaymentToken);
       });
       log("Payment Element mounted");
       return element;
     },
-    [onramp, log],
+    [clearPaymentToken, onramp, log],
   );
 
   const handleVerifyDocuments = useCallback(async () => {
@@ -673,7 +678,7 @@ const ExampleAppInner: React.FC<{
           },
         );
         if (!result.successful) {
-          surfaceError("Checkout failed");
+          throw new Error("Checkout did not complete.");
         }
       } catch (e) {
         if (e instanceof Error && e.message === 'wallet_ownership_verification_required') {
@@ -681,6 +686,7 @@ const ExampleAppInner: React.FC<{
           return { code: 'wallet_ownership_required' };
         }
         surfaceError("Checkout error", e);
+        throw e;
       } finally {
         setLoading(false);
       }
@@ -1029,6 +1035,7 @@ const ExampleAppInner: React.FC<{
             onRegisterWallet={handleRegisterWalletAddress}
             onDeleteWallet={handleDeleteWalletAddress}
             onCollectPaymentMethod={handleCollectPaymentMethod}
+            onClearPaymentToken={clearPaymentToken}
             onVerifyDocuments={handleVerifyDocuments}
             onAddFunds={handleAddFunds}
             onCheckout={handleCheckout}

@@ -66,6 +66,7 @@ export type WizardViewProps = {
     types: string[],
     wallets: { applePay: "auto" | "never" | "always" ; googlePay: "auto" | "never" | "always"},
   ) => Promise<HTMLElement>;
+  onClearPaymentToken: () => void;
   onVerifyDocuments: () => Promise<void>;
   onAddFunds: (
     amount: string,
@@ -1417,15 +1418,15 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                   variant="contained"
                   onClick={async () => {
                     if (!paymentRef.current) return;
+                    const selectingNetworkToken = types[0] === "network_token";
+                    if (selectingNetworkToken && networkTokenSelected) return;
                     paymentRef.current.innerHTML = "";
                     setCollectedPaymentTypes(types);
-                    const selectingNetworkToken = types[0] === "network_token";
-                    if (selectingNetworkToken !== networkTokenSelected) {
-                      setNetworkTokenPm(undefined);
-                      setSession(null);
-                      setBuySubStep("amount");
-                    }
+                    setNetworkTokenPm(undefined);
+                    setSession(null);
+                    setBuySubStep("amount");
                     if (selectingNetworkToken) {
+                      props.onClearPaymentToken();
                       setSourceCurrency("usd");
                       setPayMounted(false);
                       return;
@@ -1786,7 +1787,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                       setBuySubStep("confirm");
                     }
                   }}
-                  disabled={props.loading}
+                  disabled={props.loading || !fade}
                   fullWidth
                   sx={{ ...accentButtonSx, fontSize: "1rem" }}
                 >
@@ -2085,11 +2086,11 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
               alignItems="center"
               spacing={0.75}
               sx={{
-                cursor: i < step ? "pointer" : "default",
+                cursor: i < step && buySubStep !== "polling" ? "pointer" : "default",
                 opacity: i <= step ? 1 : 0.35,
               }}
               onClick={() => {
-                if (i < step) goTo(i);
+                if (i < step && buySubStep !== "polling") goTo(i);
               }}
             >
               <Box
