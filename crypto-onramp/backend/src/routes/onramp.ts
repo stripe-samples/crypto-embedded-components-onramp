@@ -227,6 +227,8 @@ export function createOnrampRouter(
 
   router.post('/network-token-payment-methods', async (request, response) => {
     const session = await authorize(request);
+    // The tokenized card demo is sandbox only. We're working with the Cards Vault team to
+    // provision live network tokens and obtain a fresh cryptogram for each authorization attempt.
     if (session.mode !== 'test' || !/^(sk|rk)_test_/.test(config.testMode.secretKey)) {
       throw new ApiError(400, 'invalid_request', 'Network Token is available in test mode only.');
     }

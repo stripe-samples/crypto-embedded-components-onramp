@@ -11,9 +11,6 @@ export type StripeFactory = (secretKey: string) => Stripe;
 export function createStripeClient(secretKey: string): Stripe {
   return new Stripe(secretKey, {
     apiVersion: STRIPE_API_VERSION,
-    ...(process.env.NODE_USE_ENV_PROXY === '1'
-      ? { httpClient: Stripe.createFetchHttpClient() }
-      : {}),
   });
 }
 
