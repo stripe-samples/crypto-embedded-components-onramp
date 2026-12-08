@@ -222,6 +222,8 @@ const ExampleAppInner: React.FC<{
   const [accountStatus, setAccountStatus] = useState<AccountStatus>("idle");
   const [authorizationRequired, setAuthorizationRequired] = useState(false);
   const [cryptoPaymentToken, setCryptoPaymentToken] = useState<string | null>();
+  // Clearing the token advances the collection number so a late callback from
+  // the previous payment form can't restore a token the buyer is no longer using.
   const paymentCollection = useRef(0);
   const clearPaymentToken = useCallback(() => {
     paymentCollection.current++;
@@ -627,7 +629,10 @@ const ExampleAppInner: React.FC<{
       );
       const element = await onramp.collectPaymentMethod(options, (request) => {
         if (collection !== paymentCollection.current) return;
-        log("Payment method collected");
+        log(
+          "Payment method collected",
+          `cryptoPaymentToken=${request.cryptoPaymentToken}`,
+        );
         setCryptoPaymentToken(request.cryptoPaymentToken);
       });
       log("Payment Element mounted");
