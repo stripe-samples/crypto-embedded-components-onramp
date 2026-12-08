@@ -17,11 +17,9 @@
     "start": "vite --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "test:e2e": "playwright test",
     "dev": "concurrently \"npm --prefix ../backend run dev\" \"npm start\""
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
     "@types/node": "^25.5.2",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
