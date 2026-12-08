@@ -610,7 +610,6 @@ const ExampleAppInner: React.FC<{
       paymentMethodTypes: string[],
       wallets: { applePay: "auto" | "always" | "never"; googlePay: "auto" | "always" | "never" },
     ): Promise<HTMLElement> => {
-      setCryptoPaymentToken(null);
       const options: CollectPaymentMethodOptions = {
         payment_method_types: paymentMethodTypes,
         wallets,
