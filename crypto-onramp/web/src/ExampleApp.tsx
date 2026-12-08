@@ -681,7 +681,6 @@ const ExampleAppInner: React.FC<{
           return { code: 'wallet_ownership_required' };
         }
         surfaceError("Checkout error", e);
-        throw e;
       } finally {
         setLoading(false);
       }
