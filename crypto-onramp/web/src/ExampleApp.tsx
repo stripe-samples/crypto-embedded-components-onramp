@@ -674,7 +674,7 @@ const ExampleAppInner: React.FC<{
           },
         );
         if (!result.successful) {
-          throw new Error("Checkout did not complete.");
+          surfaceError("Checkout failed");
         }
       } catch (e) {
         if (e instanceof Error && e.message === 'wallet_ownership_verification_required') {
