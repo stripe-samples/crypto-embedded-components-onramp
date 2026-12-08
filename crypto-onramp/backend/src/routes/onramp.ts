@@ -40,6 +40,11 @@ function stripeApiError(error: unknown, scope?: ResourceScope): ApiError {
         stripeErrorCode(error) ?? 'invalid_request',
         'The request parameters were rejected.',
       );
+    case 402:
+      if (stripeErrorCode(error) === 'authentication_required') {
+        return new ApiError(402, 'authentication_required', 'This payment requires authentication.');
+      }
+      break;
     case 403:
     case 404:
       if (scope === 'customer') {
@@ -57,7 +62,8 @@ function stripeApiError(error: unknown, scope?: ResourceScope): ApiError {
         );
       }
   }
-  return upstreamApiError(error);
+  // Stripe errors can include submitted payment credentials.
+  return upstreamApiError();
 }
 
 async function stripeRequest<T>(
@@ -125,7 +131,8 @@ function optionalString(
 type HeadlessOnrampSessionParams = Stripe.Crypto.OnrampSessionCreateParams & {
   crypto_customer_id: string;
   fee_responsibility?: string;
-  payment_token: string;
+  payment_method?: string;
+  payment_token?: string;
   ui_mode: 'headless';
   wallet_address: string;
 };
@@ -218,6 +225,58 @@ export function createOnrampRouter(
     response.status(200).json(limits);
   });
 
+  router.post('/network-token-payment-methods', async (request, response) => {
+    const session = await authorize(request);
+    // The tokenized card demo is sandbox only. We're working with the Cards Vault team to
+    // provision live network tokens and obtain a fresh cryptogram for each authorization attempt.
+    if (session.mode !== 'test' || !/^(sk|rk)_test_/.test(config.testMode.secretKey)) {
+      throw new ApiError(400, 'invalid_request', 'Network Token is available in test mode only.');
+    }
+    const body = parseStrictObject(request.body, [
+      'number', 'token_expiry', 'last4', 'card_expiry', 'name',
+      'line1', 'city', 'state', 'postal_code', 'country',
+    ]);
+    const expiry = (field: string) => {
+      const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(requiredString(body, field));
+      if (!match) throw new ApiError(400, 'invalid_request', `${field} must be YYYY-MM.`);
+      return { exp_year: Number(match[1]), exp_month: Number(match[2]) };
+    };
+    const number = requiredString(body, 'number');
+    const last4 = requiredString(body, 'last4');
+    if (!/^\d{12,19}$/.test(number) || !/^\d{4}$/.test(last4)) {
+      throw new ApiError(400, 'invalid_request', 'Check the network token number and card last four.');
+    }
+    const card = {
+      last4,
+      ...expiry('card_expiry'),
+      network_token: { number, ...expiry('token_expiry') },
+    };
+    const billing_details = {
+      name: requiredString(body, 'name'),
+      address: {
+        line1: requiredString(body, 'line1'),
+        city: requiredString(body, 'city'),
+        state: requiredString(body, 'state'),
+        postal_code: requiredString(body, 'postal_code'),
+        country: requiredString(body, 'country'),
+      },
+    };
+    const stripe = stripeClientForMode(config, session.mode, stripeFactory);
+    try {
+      const pm = await stripe.paymentMethods.create({
+        type: 'card', card, billing_details,
+        metadata: { demo_crypto_customer: session.cryptoCustomerId },
+      });
+      response.status(200).json({ id: pm.id });
+    } catch (error) {
+      // Card validation errors can contain submitted fields; don't log the upstream error.
+      if (stripeStatusCode(error) === 400 || stripeStatusCode(error) === 402) {
+        throw new ApiError(400, 'invalid_request', 'Stripe rejected the test network token details.');
+      }
+      throw upstreamApiError();
+    }
+  });
+
   router.post('/sessions', async (request, response) => {
     const body = parseStrictObject(request.body, [
       'crypto_customer_id',
@@ -225,6 +284,7 @@ export function createOnrampRouter(
       'destination_network',
       'fee_responsibility',
       'payment_token',
+      'payment_method',
       'settlement_speed',
       'source_amount',
       'source_currency',
@@ -248,7 +308,6 @@ export function createOnrampRouter(
       destination_currency: destinationCurrency,
       destination_network: destinationNetwork,
       destination_networks: [destinationNetwork],
-      payment_token: requiredString(body, 'payment_token'),
       source_amount: sourceAmount(body),
       source_currency: requiredString(body, 'source_currency'),
       ui_mode: 'headless',
@@ -261,6 +320,24 @@ export function createOnrampRouter(
         : { fee_responsibility: feeResponsibility }),
     };
     const stripe = stripeClientForMode(config, session.mode, stripeFactory);
+    if (body.payment_method === undefined) {
+      params.payment_token = requiredString(body, 'payment_token');
+    } else {
+      const id = requiredString(body, 'payment_method');
+      if (session.mode !== 'test' || body.payment_token !== undefined || !/^pm_[A-Za-z0-9]+$/.test(id)) {
+        throw new ApiError(400, 'invalid_request', 'Provide one test network token PaymentMethod.');
+      }
+      const pm = await stripeRequest(() => stripe.paymentMethods.retrieve(id), 'customer');
+      const card = pm.card;
+      if (pm.livemode || pm.metadata?.demo_crypto_customer !== cryptoCustomerId ||
+          pm.type !== 'card' || !card || !('network_token' in card) || !card.network_token ||
+          (card.brand !== 'visa' && card.brand !== 'mastercard')) {
+        throw new ApiError(400, 'invalid_request', 'A Visa or Mastercard network token for this customer is required.');
+      }
+      params.payment_method = pm.id;
+      // Keep the verified brand on the session so checkout can resume after the single-use PM is consumed.
+      params.metadata = { demo_network_token_brand: card.brand };
+    }
     const onrampSession = await stripeRequest(
       () =>
         stripe.crypto.onrampSessions.create(
@@ -330,18 +407,30 @@ export function createOnrampRouter(
       const sessionId = parseOnrampSessionId(request.params.session_id);
       const session = await authorize(request);
       const stripe = stripeClientForMode(config, session.mode, stripeFactory);
-      await retrieveOwnedOnrampSession(
+      const ownedSession = await retrieveOwnedOnrampSession(
         stripe,
         sessionId,
         session.cryptoCustomerId,
         session.mode,
         session.accessToken,
       );
+      const brand = ownedSession.metadata?.demo_network_token_brand;
+      const useNetworkToken = session.mode === 'test' && (brand === 'visa' || brand === 'mastercard');
       const onrampSession = await stripeRequest(
         () =>
           stripe.crypto.onrampSessions.checkout(
             sessionId,
             {
+              ...(useNetworkToken && {
+                payment_method_options: {
+                  card: {
+                    network_token: {
+                      cryptogram: 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+                      ...(brand === 'visa' && { electronic_commerce_indicator: '05' }),
+                    },
+                  },
+                },
+              }),
               mandate_data: {
                 customer_acceptance: {
                   accepted_at: Math.trunc(Date.now() / 1000),

@@ -33,6 +33,7 @@ import { EXPLORER_URLS, getNetworks, getCurrenciesForNetwork, getUsKycCollection
 import { EU_COUNTRY_NAMES } from "./euIdentifiers";
 import type { AccountStatus, KycLevel, KycRegion, KycTier, Wallet, OnrampSession, CheckoutError } from "./types";
 import { isAuthorizationRequiredError, type OnrampApi } from "./api";
+import { NetworkTokenForm } from "./NetworkTokenForm";
 import { EuKycStep } from "./EuKycStep";
 import { WalletOwnershipVerificationPanel } from "./WalletOwnershipVerificationPanel";
 
@@ -65,11 +66,13 @@ export type WizardViewProps = {
     types: string[],
     wallets: { applePay: "auto" | "never" | "always" ; googlePay: "auto" | "never" | "always"},
   ) => Promise<HTMLElement>;
+  onClearPaymentToken: () => void;
   onVerifyDocuments: () => Promise<void>;
   onAddFunds: (
     amount: string,
     currency: string,
     sourceCurrency: string,
+    paymentMethod?: string,
   ) => Promise<OnrampSession | null>;
   onCheckout: (sessionId: string) => Promise<void | CheckoutError>;
   onSelectWallet: (
@@ -81,6 +84,7 @@ export type WizardViewProps = {
   kycTiers: KycTier[];
   limitSource: "api" | "local";
   walletOwnershipVerification: boolean;
+  payWithNetworkToken: boolean;
   log: (event: string, detail?: string) => void;
 };
 
@@ -243,6 +247,15 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
   // Step 3: track which payment method types the user selected
   const [collectedPaymentTypes, setCollectedPaymentTypes] = useState<string[]>([]);
 
+  // Step 3: offer Network Token when enabled for a US test session. Only use its
+  // saved PaymentMethod at checkout while the option is available and selected.
+  const showNetworkToken = props.payWithNetworkToken && !livemode && props.kycRegion === "us";
+  const networkTokenSelected = collectedPaymentTypes[0] === "network_token";
+  const [savedNetworkTokenPm, setNetworkTokenPm] = useState<string>();
+  const networkTokenPm = showNetworkToken && networkTokenSelected ? savedNetworkTokenPm : undefined;
+  // Prevent switching methods while payment details are being collected.
+  const [collectingPayment, setCollectingPayment] = useState(false);
+
   // Tracks which tier the user was at when they triggered the step-up from the Buy
   // screen. Non-null while the user is in the step-up sub-flow (step 1 in boost mode).
   // Cleared automatically once the target tier is verified and goTo(4) fires.
@@ -385,6 +398,20 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
       setFade(true);
     }, 150);
   }, []);
+
+  // If Network Token becomes unavailable after selection, clear it and reset any
+  // unfinished checkout so the buyer can choose another method. If payment was
+  // already submitted, keep polling or showing its result.
+  useEffect(() => {
+    if (showNetworkToken || !networkTokenSelected) return;
+    setCollectedPaymentTypes([]);
+    setNetworkTokenPm(undefined);
+    if (buySubStep === "polling" || buySubStep === "result") return;
+    setSession(null);
+    setBuySubStep("amount");
+    setStepUpFromTier(null);
+    if (step === 4) goTo(3);
+  }, [showNetworkToken, networkTokenSelected, buySubStep, step, goTo]);
 
   // Step-up completion detector.
   //
@@ -535,7 +562,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
 
       if (phase === 'signing_for_session') {
         // Retry session creation after ownership verified
-        const s = await props.onAddFunds(amount, destCurrency, sourceCurrency);
+        const s = await props.onAddFunds(amount, destCurrency, sourceCurrency, networkTokenPm);
         if (s) {
           if (s.transaction_details?.last_error === 'wallet_ownership_verification_required') {
             setError('Wallet ownership verification still required after signature submission.');
@@ -600,7 +627,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
       case 2:
         return !!props.selectedWallet;
       case 3:
-        return !!props.cryptoPaymentToken;
+        return networkTokenSelected ? !!networkTokenPm : !!props.cryptoPaymentToken;
       default:
         return false;
     }
@@ -1382,22 +1409,41 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                 { label: "Card", types: ["card"] },
                 { label: "Bank", types: ["us_bank_account"] },
                 { label: "All", types: ["card", "us_bank_account"] },
+                ...(showNetworkToken
+                  ? [{ label: "Network Token", types: ["network_token"] }]
+                  : []),
               ].map(({ label, types }) => (
                 <Button
                   key={label}
                   variant="contained"
                   onClick={async () => {
                     if (!paymentRef.current) return;
+                    const selectingNetworkToken = types[0] === "network_token";
+                    if (selectingNetworkToken && networkTokenSelected) return;
                     paymentRef.current.innerHTML = "";
                     setCollectedPaymentTypes(types);
-                    const el = await props.onCollectPaymentMethod(types, {
-                      applePay: "always",
-                      googlePay: "always",
-                    });
-                    paymentRef.current.appendChild(el);
-                    setPayMounted(true);
+                    setNetworkTokenPm(undefined);
+                    setSession(null);
+                    setBuySubStep("amount");
+                    if (selectingNetworkToken) {
+                      props.onClearPaymentToken();
+                      setSourceCurrency("usd");
+                      setPayMounted(false);
+                      return;
+                    }
+                    setCollectingPayment(true);
+                    try {
+                      const el = await props.onCollectPaymentMethod(types, {
+                        applePay: "always",
+                        googlePay: "always",
+                      });
+                      paymentRef.current?.appendChild(el);
+                      setPayMounted(true);
+                    } finally {
+                      setCollectingPayment(false);
+                    }
                   }}
-                  disabled={props.loading}
+                  disabled={props.loading || collectingPayment}
                   fullWidth
                   sx={accentButtonSx}
                 >
@@ -1408,6 +1454,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
             <div
               ref={paymentRef}
               style={{
+                display: networkTokenSelected ? "none" : undefined,
                 width: "100%",
                 borderRadius: 6,
                 border: payMounted
@@ -1415,7 +1462,23 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                   : `1px dashed ${colors.borderSubtle}`,
               }}
             />
-            {!payMounted && (
+            {showNetworkToken && networkTokenSelected && (networkTokenPm ? (
+              <Alert severity="success">Network token payment method ready.</Alert>
+            ) : (
+              <NetworkTokenForm darkMode={props.darkMode} busy={collectingPayment} onSubmit={async (details) => {
+                setError(null);
+                setCollectingPayment(true);
+                try {
+                  const { id } = await api.createNetworkTokenPaymentMethod(details);
+                  setNetworkTokenPm(id);
+                } catch (error) {
+                  setError(error instanceof Error ? error.message : "Could not create the payment method.");
+                } finally {
+                  setCollectingPayment(false);
+                }
+              }} />
+            ))}
+            {!networkTokenSelected && !payMounted && (
               <Typography sx={{ color: colors.textMuted, fontSize: "0.8rem" }}>
                 Select a payment type above
               </Typography>
@@ -1520,6 +1583,10 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                   setSession(null);
                   setCheckoutResult(null);
                   setBuySubStep("amount");
+                  if (networkTokenSelected || !props.cryptoPaymentToken) {
+                    setNetworkTokenPm(undefined);
+                    goTo(3);
+                  }
                 }}
                 fullWidth
                 sx={accentButtonSx}
@@ -1720,7 +1787,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                       setBuySubStep("confirm");
                     }
                   }}
-                  disabled={props.loading}
+                  disabled={props.loading || !fade}
                   fullWidth
                   sx={{ ...accentButtonSx, fontSize: "1rem" }}
                 >
@@ -1776,7 +1843,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
               }}
             >
               <ToggleButton value="usd">USD</ToggleButton>
-              <ToggleButton value="eur">EUR</ToggleButton>
+              <ToggleButton value="eur" disabled={networkTokenSelected}>EUR</ToggleButton>
             </ToggleButtonGroup>
 
             <TextField
@@ -1930,7 +1997,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
               variant="contained"
               onClick={async () => {
                 if (!isAmountValid) return;
-                const s = await props.onAddFunds(amount, destCurrency, sourceCurrency);
+                const s = await props.onAddFunds(amount, destCurrency, sourceCurrency, networkTokenPm);
                 if (s) {
                   if (s.transaction_details?.last_error === 'wallet_ownership_verification_required' && walletOwnershipVerification) {
                     setSession(s);
@@ -2019,11 +2086,11 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
               alignItems="center"
               spacing={0.75}
               sx={{
-                cursor: i < step ? "pointer" : "default",
+                cursor: i < step && buySubStep !== "polling" ? "pointer" : "default",
                 opacity: i <= step ? 1 : 0.35,
               }}
               onClick={() => {
-                if (i < step) goTo(i);
+                if (i < step && buySubStep !== "polling") goTo(i);
               }}
             >
               <Box
