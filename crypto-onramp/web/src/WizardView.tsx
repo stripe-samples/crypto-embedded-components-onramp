@@ -246,10 +246,13 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
   // Step 3: track which payment method types the user selected
   const [collectedPaymentTypes, setCollectedPaymentTypes] = useState<string[]>([]);
 
+  // Step 3: offer Network Token when enabled for a US test session. Only use its
+  // saved PaymentMethod at checkout while the option is available and selected.
   const showNetworkToken = props.payWithNetworkToken && !livemode && props.kycRegion === "us";
   const networkTokenSelected = collectedPaymentTypes[0] === "network_token";
   const [savedNetworkTokenPm, setNetworkTokenPm] = useState<string>();
   const networkTokenPm = showNetworkToken && networkTokenSelected ? savedNetworkTokenPm : undefined;
+  // Prevent switching methods while payment details are being collected.
   const [collectingPayment, setCollectingPayment] = useState(false);
 
   // Tracks which tier the user was at when they triggered the step-up from the Buy
@@ -395,11 +398,13 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
     }, 150);
   }, []);
 
+  // If Network Token becomes unavailable after selection, clear it and reset any
+  // unfinished checkout so the buyer can choose another method. If payment was
+  // already submitted, keep polling or showing its result.
   useEffect(() => {
     if (showNetworkToken || !networkTokenSelected) return;
     setCollectedPaymentTypes([]);
     setNetworkTokenPm(undefined);
-    // Turning off Network Token should not interrupt polling or hide the payment result.
     if (buySubStep === "polling" || buySubStep === "result") return;
     setSession(null);
     setBuySubStep("amount");
