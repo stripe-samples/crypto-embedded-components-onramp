@@ -448,6 +448,14 @@ export function createOnrampRouter(
         try {
           return await checkout();
         } catch (error) {
+          if (stripeStatusCode(error) === 402 && stripeErrorCode(error) === 'authentication_required' &&
+              ['authentication_not_handled', 'authentication_required'].includes(
+                (error as Stripe.errors.StripeCardError).decline_code ?? '',
+              )) {
+            // This sandbox sample reuses the cryptogram. In production, request a fresh
+            // cryptogram from the token provider: the first authorization consumed it.
+            return checkout();
+          }
           if (stripeStatusCode(error) !== 400 || stripeErrorCode(error) !== 'crypto_onramp_quote_expired') {
             throw error;
           }

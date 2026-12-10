@@ -270,11 +270,13 @@ describe('onramp session routes', () => {
     );
   });
 
-  it('reports an authentication soft decline without exposing the upstream error', async () => {
+  it('stops after a second authentication soft decline without exposing the upstream error', async () => {
     stripe.checkoutOnrampSession.mockRejectedValueOnce(Object.assign(
       new Error('Provider detail must not be returned'),
       { statusCode: 402, code: 'authentication_required', decline_code: 'authentication_not_handled' },
-    ));
+    )).mockRejectedValueOnce({
+      statusCode: 402, code: 'authentication_required', decline_code: 'authentication_not_handled',
+    });
     const response = await request(app)
       .post('/onramp/sessions/cos_example/checkout')
       .set('Authorization', `Bearer ${await sessionToken()}`)
@@ -284,7 +286,43 @@ describe('onramp session routes', () => {
     expect(response.body).toEqual({
       error: { code: 'authentication_required', message: 'This payment requires authentication.' },
     });
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
+    expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
+  });
+
+  it.each(['authentication_not_handled', 'authentication_required'])(
+    'retries checkout once for an authentication_required soft decline: %s', async (decline_code) => {
+      stripe.retrieveOnrampSession.mockResolvedValueOnce({
+        ...await stripe.retrieveOnrampSession(), metadata: { demo_network_token_brand: 'visa' },
+      });
+      stripe.checkoutOnrampSession.mockRejectedValueOnce({
+        statusCode: 402, code: 'authentication_required', decline_code,
+      });
+      const response = await checkout();
+      expect(response.status).toBe(200);
+      expect(response.body.client_secret).toBe('cos_example_secret_example');
+      expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
+      const calls = vi.mocked(stripe.stripeFactory().crypto.onrampSessions.checkout).mock.calls;
+      for (const call of calls) {
+        expect(call[0]).toBe('cos_example');
+        expect(call[1]).toHaveProperty('payment_method_options.card.network_token.cryptogram', 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=');
+        expect(call[2]).toEqual({ headers: { 'Stripe-OAuth-Token': 'liwltoken_example' } });
+      }
+      expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
+      expect(stripe.createOnrampSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { statusCode: 400, code: 'authentication_required', decline_code: 'authentication_required' },
+    { statusCode: 402, code: 'card_declined', decline_code: 'authentication_required' },
+    { statusCode: 402, code: 'authentication_required', decline_code: 'insufficient_funds' },
+    { statusCode: 402, code: 'authentication_required' },
+  ])('does not retry other authentication/decline combinations: %j', async (error) => {
+    stripe.checkoutOnrampSession.mockRejectedValueOnce(error);
+    expect((await checkout()).status).toBeGreaterThanOrEqual(400);
     expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
+    expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
   });
 
   const expiredQuote = { statusCode: 400, code: 'crypto_onramp_quote_expired' };
