@@ -149,6 +149,50 @@ POST /onramp/sessions/cos_example/checkout
 Authorization: Bearer <session_token>
 ```
 
+The checkout body may optionally include `approved_terms`, a snapshot of the confirmation screen:
+
+```json
+{
+  "approved_terms": {
+    "source_total_amount": "103.00",
+    "source_currency": "usd",
+    "destination_amount": "0.03",
+    "destination_currency": "eth",
+    "destination_network": "ethereum",
+    "wallet_address": "0x1234",
+    "fees": {
+      "network_fee_amount": "1.00",
+      "transaction_fee_amount": "2.00",
+      "subsidy": { "original_fee": "3.00", "total_fee_after_subsidization": "0.00" }
+    }
+  }
+}
+```
+
+All amounts must be nonnegative decimal strings; omit `subsidy` when it is not shown.
+These fields are compared with Stripe's session and never used as execution parameters.
+Expiration is excluded. With this snapshot, only HTTP 400 `crypto_onramp_quote_expired`
+triggers recovery: check the same session's payment status, refresh its quote once with
+its OAuth context, verify ownership and `requires_payment`, and retry checkout once
+if all terms still match. Locked quotes, refresh failures, declines, timeouts, uncertain
+payment outcomes, and retry failures stop the automatic attempt; no new session is created.
+A merchant using single-use payment credentials must obtain fresh credentials when
+another authorization requires them (the sample's network-token cryptogram is test-only).
+
+If the initial or refreshed terms differ, the merchant returns HTTP 409 in the existing
+error envelope:
+
+```json
+{"error":{"code":"quote_changed","message":"Your quote changed. Review the new amounts before checking out."}}
+```
+
+Handle this inside the `performCheckout` callback before the SDK wraps errors. Once
+that attempt exits, retrieve the same session without refreshing again, replace the
+confirmation quote, and request a new click. Do not poll fulfillment or restart checkout
+on this path. Successful checkout still returns the session's `client_secret` for SDK
+authentication (including 3DS) and completion. An empty `{}` body retains the previous
+checkout behavior without automatic refresh or retry, including for mobile clients.
+
 Retrieve, quote, and checkout verify that the session belongs to the customer and mode in the signed session credential. Quote and checkout perform an ownership preflight before the mutation.
 
 ## Testing Link reauthorization

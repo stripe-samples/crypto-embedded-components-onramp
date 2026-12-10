@@ -30,9 +30,11 @@ import {
   isAuthorizationRequiredError,
   OnrampApi,
 } from "./api";
+import { performSessionCheckout } from "./checkout";
 import { customerKycData } from "./customer";
 import type {
   AccountStatus,
+  ApprovedTerms,
   KycLevel,
   KycRegion,
   KycTier,
@@ -666,25 +668,13 @@ const ExampleAppInner: React.FC<{
   ]);
 
   const handleCheckout = useCallback(
-    async (sessionId: string): Promise<void | CheckoutError> => {
+    async (sessionId: string, terms?: ApprovedTerms): Promise<void | CheckoutError> => {
       setLoading(true);
       setError(null);
       log("Checking out onramp session", `sessionId=${sessionId}`);
       try {
-        const result = await onramp.performCheckout(
-          sessionId,
-          async (onrampSessionId: string) => {
-            const data = await api.checkoutSession(onrampSessionId);
-            if (data.transaction_details?.last_error === 'wallet_ownership_verification_required') {
-              throw new Error('wallet_ownership_verification_required');
-            }
-            log("Checkout callback returned client_secret");
-            return data.client_secret as string;
-          },
-        );
-        if (!result.successful) {
-          throw new Error("Checkout did not complete.");
-        }
+        const changedSession = await performSessionCheckout(onramp, api, sessionId, terms);
+        if (changedSession) return { code: 'quote_changed', session: changedSession };
       } catch (e) {
         if (e instanceof Error && e.message === 'wallet_ownership_verification_required') {
           setLoading(false);

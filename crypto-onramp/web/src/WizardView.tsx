@@ -31,7 +31,8 @@ import { getTheme } from "./theme";
 import { LOCAL_LIMITS } from "./kycLimits";
 import { EXPLORER_URLS, getNetworks, getCurrenciesForNetwork, getUsKycCollectionStep, isEuCountry, EU_COUNTRIES } from "./shared";
 import { EU_COUNTRY_NAMES } from "./euIdentifiers";
-import type { AccountStatus, KycLevel, KycRegion, KycTier, Wallet, OnrampSession, CheckoutError } from "./types";
+import { approvedTerms } from "./checkout";
+import type { ApprovedTerms, AccountStatus, KycLevel, KycRegion, KycTier, Wallet, OnrampSession, CheckoutError } from "./types";
 import { isAuthorizationRequiredError, type OnrampApi } from "./api";
 import { NetworkTokenForm } from "./NetworkTokenForm";
 import { EuKycStep } from "./EuKycStep";
@@ -74,7 +75,7 @@ export type WizardViewProps = {
     sourceCurrency: string,
     paymentMethod?: string,
   ) => Promise<OnrampSession | null>;
-  onCheckout: (sessionId: string) => Promise<void | CheckoutError>;
+  onCheckout: (sessionId: string, terms?: ApprovedTerms) => Promise<void | CheckoutError>;
   onSelectWallet: (
     wallet: { wallet_address: string; network: string } | null,
   ) => void;
@@ -305,6 +306,15 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
   } | null>(null);
   const [quoteSecondsLeft, setQuoteSecondsLeft] = useState<number | null>(null);
   const [refreshingQuote, setRefreshingQuote] = useState(false);
+  const refreshingQuoteRef = useRef(false);
+  const approvedTermsRef = useRef<ApprovedTerms | undefined>(undefined);
+  const showChangedQuote = (result: void | CheckoutError) => {
+    if (result?.code !== 'quote_changed') return false;
+    setSession(result.session);
+    setBuySubStep('confirm');
+    setError('Your quote changed. Review the new amounts before checking out.');
+    return true;
+  };
 
   // Step 4: Wallet ownership verification state — triggered reactively when
   // session creation or checkout returns wallet_ownership_verification_required.
@@ -324,7 +334,8 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
   // ─── Quote expiration countdown + auto-refresh ────────
 
   const refreshQuote = useCallback(async () => {
-    if (!session || !authenticated) return;
+    if (!session || !authenticated || refreshingQuoteRef.current) return;
+    refreshingQuoteRef.current = true;
     setRefreshingQuote(true);
     try {
         const data = await api.quoteSession(session.id);
@@ -334,31 +345,13 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
           const now = Date.now();
           setQuoteSecondsLeft(Math.max(1, Math.floor((exp - now) / 1000)));
         }
-        // Update session with refreshed data from the quote response
-        setSession((prev) =>
-          prev
-            ? {
-                ...prev,
-                source_total_amount:
-                  data.source_total_amount ?? prev.source_total_amount,
-                transaction_details: {
-                  ...prev.transaction_details,
-                  destination_amount:
-                    td?.destination_amount ??
-                    prev.transaction_details.destination_amount,
-                  quote_expiration:
-                    td?.quote_expiration ??
-                    prev.transaction_details.quote_expiration,
-                  fees: td?.fees ?? prev.transaction_details.fees,
-                },
-              }
-            : prev,
-        );
+        setSession(data);
     } catch (e: any) {
       if (!isAuthorizationRequiredError(e)) {
         setError(`Quote refresh failed: ${e?.message || e}`);
       }
     }
+    refreshingQuoteRef.current = false;
     setRefreshingQuote(false);
   }, [api, authenticated, session, setError]);
 
@@ -575,7 +568,8 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
         // Retry checkout after ownership verified
         setBuySubStep('polling');
         try {
-          const checkoutRes = await props.onCheckout(session.id);
+          const checkoutRes = await props.onCheckout(session.id, approvedTermsRef.current);
+          if (showChangedQuote(checkoutRes)) return;
           if (checkoutRes?.code === 'wallet_ownership_required') {
             setBuySubStep('confirm');
             setError('Wallet ownership verification still required after signature submission.');
@@ -1623,6 +1617,8 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
         // ── Confirm ──
         if (buySubStep === "confirm" && session) {
           const td = session.transaction_details;
+          const quoteCurrency = td.source_currency ?? sourceCurrency;
+          const quoteCurrencySymbol = quoteCurrency === 'eur' ? '€' : quoteCurrency === 'usd' ? '$' : `${quoteCurrency.toUpperCase()} `;
           const quoteExpired =
             quoteSecondsLeft !== null && quoteSecondsLeft <= 0;
           const formatCountdown = (s: number) =>
@@ -1677,7 +1673,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
               <Stack spacing={1.5}>
                 <Row
                   label="You pay"
-                  value={`${sourceCurrencySymbol}${session.source_total_amount}`}
+                  value={`${quoteCurrencySymbol}${session.source_total_amount}`}
                 />
                 <Row
                   label="You receive"
@@ -1689,11 +1685,11 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                 <Divider sx={{ borderColor: colors.borderSubtle }} />
                 <Row
                   label="Network fee"
-                  value={`$${td.fees.network_fee_amount}`}
+                  value={`${quoteCurrencySymbol}${td.fees.network_fee_amount}`}
                 />
                 <Row
                   label="Transaction fee"
-                  value={`$${td.fees.transaction_fee_amount}`}
+                  value={`${quoteCurrencySymbol}${td.fees.transaction_fee_amount}`}
                 />
                 {(() => {
                   const totalFees = (
@@ -1723,7 +1719,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                               textDecoration: "line-through",
                             }}
                           >
-                            ${totalFees}
+                            {quoteCurrencySymbol}{totalFees}
                           </Typography>
                           <Typography
                             sx={{
@@ -1732,7 +1728,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                               fontWeight: 600,
                             }}
                           >
-                            ${subsidy.total_fee_after_subsidization}
+                            {quoteCurrencySymbol}{subsidy.total_fee_after_subsidization}
                           </Typography>
                         </Stack>
                       ) : (
@@ -1743,7 +1739,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                             fontWeight: 600,
                           }}
                         >
-                          ${totalFees}
+                          {quoteCurrencySymbol}{totalFees}
                         </Typography>
                       )}
                     </Box>
@@ -1770,9 +1766,12 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                 <Button
                   variant="contained"
                   onClick={async () => {
+                    if (refreshingQuoteRef.current) return;
+                    approvedTermsRef.current = approvedTerms(session);
                     setBuySubStep("polling");
                     try {
-                      const result = await props.onCheckout(session.id);
+                      const result = await props.onCheckout(session.id, approvedTermsRef.current);
+                      if (showChangedQuote(result)) return;
                       if (result?.code === 'wallet_ownership_required' && walletOwnershipVerification) {
                         setBuySubStep('confirm');
                         setPendingWalletVerifConfirm({
@@ -1787,7 +1786,7 @@ export const WizardView: React.FC<WizardViewProps> = (props) => {
                       setBuySubStep("confirm");
                     }
                   }}
-                  disabled={props.loading || !fade}
+                  disabled={props.loading || refreshingQuote || !fade}
                   fullWidth
                   sx={{ ...accentButtonSx, fontSize: "1rem" }}
                 >

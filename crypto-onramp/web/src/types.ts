@@ -60,11 +60,15 @@ export type OnrampSession = {
   };
 };
 
+export type ApprovedTerms = Pick<OnrampSession, "source_total_amount"> &
+  Pick<OnrampSession["transaction_details"], "destination_amount" | "destination_currency" |
+    "destination_network" | "wallet_address" | "fees"> & { source_currency: string };
+
 export type CheckoutErrorCode = 'wallet_ownership_required';
 
 export type CheckoutError = {
   code: CheckoutErrorCode;
-};
+} | { code: 'quote_changed'; session: OnrampSession };
 
 export type MissingIdentifier = {
   type: string;
