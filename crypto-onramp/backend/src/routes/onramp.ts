@@ -1,8 +1,6 @@
 import { Router, type Request } from 'express';
 import type Stripe from 'stripe';
 
-import { assertApprovedTerms, parseApprovedTerms } from '../approved-terms.js';
-
 import type { AppConfig } from '../config.js';
 import { ApiError, upstreamApiError } from '../errors.js';
 import { createJwtService, type Mode } from '../jwt.js';
@@ -405,8 +403,7 @@ export function createOnrampRouter(
   router.post(
     '/sessions/:session_id/checkout',
     async (request, response) => {
-      const body = parseStrictObject(request.body ?? {}, ['approved_terms']);
-      const approved = body.approved_terms === undefined ? undefined : parseApprovedTerms(body.approved_terms);
+      parseStrictObject(request.body ?? {}, []);
       const sessionId = parseOnrampSessionId(request.params.session_id);
       const session = await authorize(request);
       const stripe = stripeClientForMode(config, session.mode, stripeFactory);
@@ -417,60 +414,49 @@ export function createOnrampRouter(
         session.mode,
         session.accessToken,
       );
-      if (approved !== undefined) assertApprovedTerms(approved, ownedSession);
-      const checkout = (currentSession: CustomerOnrampSession) => {
-        const brand = currentSession.metadata?.demo_network_token_brand;
-        const useNetworkToken = session.mode === 'test' && (brand === 'visa' || brand === 'mastercard');
-        return stripe.crypto.onrampSessions.checkout(
-          sessionId,
-          {
-            ...(useNetworkToken && {
-              payment_method_options: {
-                card: {
-                  network_token: {
-                    cryptogram: 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
-                    ...(brand === 'visa' && { electronic_commerce_indicator: '05' }),
+      const brand = ownedSession.metadata?.demo_network_token_brand;
+      const useNetworkToken = session.mode === 'test' && (brand === 'visa' || brand === 'mastercard');
+      const checkout = () =>
+          stripe.crypto.onrampSessions.checkout(
+            sessionId,
+            {
+              ...(useNetworkToken && {
+                payment_method_options: {
+                  card: {
+                    network_token: {
+                      cryptogram: 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+                      ...(brand === 'visa' && { electronic_commerce_indicator: '05' }),
+                    },
                   },
                 },
-              },
-            }),
-            mandate_data: {
-              customer_acceptance: {
-                accepted_at: Math.trunc(Date.now() / 1000),
-                online: {
-                  ip_address:
-                    request.ip ?? request.socket.remoteAddress ?? '',
-                  user_agent: request.get('user-agent') ?? '',
+              }),
+              mandate_data: {
+                customer_acceptance: {
+                  accepted_at: Math.trunc(Date.now() / 1000),
+                  online: {
+                    ip_address:
+                      request.ip ?? request.socket.remoteAddress ?? '',
+                    user_agent: request.get('user-agent') ?? '',
+                  },
+                  type: 'online',
                 },
-                type: 'online',
               },
             },
-          },
-          requestOptions(session.accessToken),
-        );
-      };
-      let onrampSession: CustomerOnrampSession;
-      try {
-        onrampSession = await checkout(ownedSession);
-      } catch (error) {
-        if (approved === undefined || stripeStatusCode(error) !== 400 ||
-            stripeErrorCode(error) !== 'crypto_onramp_quote_expired') {
-          throw stripeApiError(error, 'session');
+            requestOptions(session.accessToken),
+          );
+      const onrampSession = await stripeRequest(async () => {
+        try {
+          return await checkout();
+        } catch (error) {
+          if (stripeStatusCode(error) !== 400 || stripeErrorCode(error) !== 'crypto_onramp_quote_expired') {
+            throw error;
+          }
+          await stripe.crypto.onrampSessions.quote(
+            sessionId, {}, requestOptions(session.accessToken),
+          );
+          return checkout(); // Retry once; any further error exits through normal handling.
         }
-        // Check payment state before mutating a quote. Never recover an uncertain payment.
-        const current = await retrieveOwnedOnrampSession(
-          stripe, sessionId, session.cryptoCustomerId, session.mode, session.accessToken,
-        );
-        if (current.status !== 'requires_payment') throw stripeApiError(error, 'session');
-        const refreshed = await stripeRequest(() => stripe.crypto.onrampSessions.quote(
-          sessionId, {}, requestOptions(session.accessToken),
-        ), 'session');
-        assertOwnedOnrampSession(refreshed, session.cryptoCustomerId, session.mode);
-        if (refreshed.status !== 'requires_payment') throw stripeApiError(error, 'session');
-        assertApprovedTerms(approved, refreshed);
-        // A second expiry (or any other failure) exits through normal error handling.
-        onrampSession = await stripeRequest(() => checkout(refreshed), 'session');
-      }
+      }, 'session');
       assertOwnedOnrampSession(
         onrampSession,
         session.cryptoCustomerId,

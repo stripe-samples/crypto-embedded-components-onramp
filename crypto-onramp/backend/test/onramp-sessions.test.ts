@@ -287,126 +287,59 @@ describe('onramp session routes', () => {
     expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
   });
 
-  describe('approved quote recovery', () => {
-    const terms = {
-      source_total_amount: '103.00', source_currency: 'usd',
-      destination_amount: '1.000000000000000001', destination_currency: 'eth',
-      destination_network: 'ethereum', wallet_address: '0x1234',
-      fees: { network_fee_amount: '1', transaction_fee_amount: '2',
-        subsidy: { original_fee: '3', total_fee_after_subsidization: '0' } },
-    };
-    const expired = { statusCode: 400, code: 'crypto_onramp_quote_expired' };
-    async function quote() {
-      const base = await stripe.retrieveOnrampSession();
-      stripe.retrieveOnrampSession.mockClear();
-      return { ...base, source_total_amount: terms.source_total_amount,
-        transaction_details: { ...base.transaction_details, ...terms } };
+  const expiredQuote = { statusCode: 400, code: 'crypto_onramp_quote_expired' };
+  async function checkout() {
+    return request(app).post('/onramp/sessions/cos_example/checkout')
+      .set('Authorization', `Bearer ${await sessionToken()}`).send({});
+  }
+
+  it('refreshes the same session and retries once using the refreshed quote', async () => {
+    const refreshed = await stripe.retrieveOnrampSession();
+    stripe.quoteOnrampSession.mockResolvedValueOnce({ ...refreshed,
+      transaction_details: { ...refreshed.transaction_details, destination_amount: '0.9' },
+    });
+    stripe.checkoutOnrampSession.mockRejectedValueOnce(expiredQuote);
+    const response = await checkout();
+    expect(response.status).toBe(200);
+    expect(response.body.client_secret).toBe('cos_example_secret_example');
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
+    expect(stripe.quoteOnrampSession).toHaveBeenCalledExactlyOnceWith(
+      'cos_example', {}, { headers: { 'Stripe-OAuth-Token': 'liwltoken_example' } },
+    );
+    const calls = vi.mocked(stripe.stripeFactory().crypto.onrampSessions.checkout).mock.calls;
+    for (const call of calls) {
+      expect(call[0]).toBe('cos_example');
+      expect(call[2]).toEqual({ headers: { 'Stripe-OAuth-Token': 'liwltoken_example' } });
     }
-    const submit = async (approved: unknown = terms) => request(app)
-      .post('/onramp/sessions/cos_example/checkout')
-      .set('Authorization', `Bearer ${await sessionToken()}`)
-      .send({ approved_terms: approved });
+    expect(stripe.checkoutOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.quoteOnrampSession.mock.invocationCallOrder[0]!);
+    expect(stripe.quoteOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.checkoutOnrampSession.mock.invocationCallOrder[1]!);
+    expect(stripe.createOnrampSession).not.toHaveBeenCalled();
+  });
 
-    it('refreshes the same session once and returns its client secret on unchanged exact decimals', async () => {
-      const current = await quote();
-      stripe.retrieveOnrampSession.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
-      stripe.quoteOnrampSession.mockResolvedValueOnce({ ...current, source_total_amount: '0103.0',
-        transaction_details: { ...current.transaction_details, quote_expiration: 1_795_555_600 } });
-      stripe.checkoutOnrampSession.mockRejectedValueOnce(expired);
-      const response = await submit();
-      expect(response.status).toBe(200);
-      expect(response.body.client_secret).toBe('cos_example_secret_example');
-      expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
-      expect(stripe.quoteOnrampSession).toHaveBeenCalledOnce();
-      expect(stripe.checkoutOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.quoteOnrampSession.mock.invocationCallOrder[0]!);
-      expect(stripe.quoteOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.checkoutOnrampSession.mock.invocationCallOrder[1]!);
-      for (const call of [...stripe.checkoutOnrampSession.mock.calls, ...stripe.quoteOnrampSession.mock.calls] as unknown[][]) {
-        expect(call[0]).toBe('cos_example');
-        expect(call[2]).toEqual({ headers: { 'Stripe-OAuth-Token': 'liwltoken_example' } });
+  it.each(['locked quote', 'refresh failure', 'second expiry'])(
+    'stops recovery on %s', async (reason) => {
+      stripe.checkoutOnrampSession.mockRejectedValueOnce(expiredQuote);
+      if (reason === 'locked quote' || reason === 'refresh failure') {
+        stripe.quoteOnrampSession.mockRejectedValueOnce({ statusCode: reason === 'locked quote' ? 400 : 500 });
+      } else {
+        stripe.checkoutOnrampSession.mockRejectedValueOnce(expiredQuote);
       }
+      expect((await checkout()).status).toBeGreaterThanOrEqual(400);
+      expect(stripe.quoteOnrampSession).toHaveBeenCalledOnce();
+      expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(reason === 'second expiry' ? 2 : 1);
       expect(stripe.createOnrampSession).not.toHaveBeenCalled();
-    });
+    },
+  );
 
-    it.each(['destination_amount', 'fees', 'source_total_amount', 'source_currency', 'destination_currency', 'destination_network', 'wallet_address', 'subsidy'])(
-      'requires a new click when refreshed %s changes', async (field) => {
-        const current = await quote();
-        const refreshed = structuredClone(current);
-        if (field === 'destination_amount') refreshed.transaction_details.destination_amount = '1.000000000000000002';
-        else if (field === 'fees') refreshed.transaction_details.fees.network_fee_amount = '1.01';
-        else if (field === 'subsidy') refreshed.transaction_details.fees.subsidy.total_fee_after_subsidization = '1';
-        else if (field === 'source_total_amount') refreshed.source_total_amount = '104';
-        else Object.assign(refreshed.transaction_details, { [field]: 'changed' });
-        stripe.retrieveOnrampSession.mockResolvedValueOnce(current).mockResolvedValueOnce(current);
-        stripe.quoteOnrampSession.mockResolvedValueOnce(refreshed as never);
-        stripe.checkoutOnrampSession.mockRejectedValueOnce(expired);
-        const response = await submit();
-        expect(response.status).toBe(409);
-        expect(response.body.error.code).toBe('quote_changed');
-        expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
-      },
-    );
-
-    it('rejects a stale snapshot before the first checkout', async () => {
-      stripe.retrieveOnrampSession.mockResolvedValueOnce(await quote());
-      const response = await submit({ ...terms, destination_amount: '2' });
-      expect(response.status).toBe(409);
-      expect(stripe.checkoutOnrampSession).not.toHaveBeenCalled();
-      expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
-    });
-
-    it.each([null, {}, { ...terms, source_total_amount: 103 }, { ...terms, destination_amount: '1e0' }])(
-      'validates the snapshot before mutation: %j', async (invalid) => {
-        expect((await submit(invalid)).status).toBe(400);
-        expect(stripe.checkoutOnrampSession).not.toHaveBeenCalled();
-        expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
-      },
-    );
-
-    it.each(['locked', 'refresh failure', 'not payable', 'foreign customer', 'wrong mode', 'second expiry', 'already paid'])(
-      'terminates recovery on %s', async (reason) => {
-        const current = await quote();
-        stripe.retrieveOnrampSession.mockResolvedValueOnce(current).mockResolvedValueOnce(
-          reason === 'already paid' ? { ...current, status: 'fulfillment_processing' } : current);
-        stripe.checkoutOnrampSession.mockRejectedValueOnce(expired);
-        if (reason === 'locked' || reason === 'refresh failure') {
-          stripe.quoteOnrampSession.mockRejectedValueOnce({ statusCode: reason === 'locked' ? 400 : 500, code: 'quote_locked' });
-        } else if (reason !== 'already paid') {
-          stripe.quoteOnrampSession.mockResolvedValueOnce({ ...current,
-            ...(reason === 'not payable' && { status: 'fulfillment_processing' }),
-            ...(reason === 'foreign customer' && { crypto_customer_id: 'crc_other' }),
-            ...(reason === 'wrong mode' && { livemode: true }),
-          });
-        }
-        if (reason === 'second expiry') stripe.checkoutOnrampSession.mockRejectedValueOnce(expired);
-        const response = await submit();
-        expect(response.status).toBeGreaterThanOrEqual(400);
-        expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(reason === 'second expiry' ? 2 : 1);
-        expect(stripe.quoteOnrampSession).toHaveBeenCalledTimes(reason === 'already paid' ? 0 : 1);
-        expect(stripe.createOnrampSession).not.toHaveBeenCalled();
-      },
-    );
-
-    it.each([
-      { statusCode: 402, code: 'card_declined' },
-      { statusCode: 500, code: 'crypto_onramp_quote_expired' },
-      { statusCode: 400, message: 'crypto_onramp_quote_expired' },
-      { code: 'ETIMEDOUT' },
-    ])('does not retry other failures: %j', async (error) => {
-      stripe.retrieveOnrampSession.mockResolvedValueOnce(await quote());
-      stripe.checkoutOnrampSession.mockRejectedValueOnce(error);
-      expect((await submit()).status).toBeGreaterThanOrEqual(400);
-      expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
-      expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
-    });
-
-    it('preserves empty-body behavior on expiry', async () => {
-      stripe.checkoutOnrampSession.mockRejectedValueOnce(expired);
-      const response = await request(app).post('/onramp/sessions/cos_example/checkout')
-        .set('Authorization', `Bearer ${await sessionToken()}`).send({});
-      expect(response.status).toBe(400);
-      expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
-      expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
-    });
+  it.each([
+    { statusCode: 500, code: 'crypto_onramp_quote_expired' },
+    { statusCode: 400, message: 'crypto_onramp_quote_expired' },
+    { code: 'ETIMEDOUT' },
+  ])('does not refresh or retry other errors: %j', async (error) => {
+    stripe.checkoutOnrampSession.mockRejectedValueOnce(error);
+    expect((await checkout()).status).toBeGreaterThanOrEqual(400);
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
+    expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
   });
 
   it.each([

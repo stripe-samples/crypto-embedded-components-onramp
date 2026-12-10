@@ -1,4 +1,4 @@
-import type { ApprovedTerms, CustomerKycData, OnrampSession, Wallet } from "./types";
+import type { CustomerKycData, OnrampSession, Wallet } from "./types";
 
 const backendUrl = (
   import.meta.env.VITE_BACKEND_URL ?? "http://localhost:3001"
@@ -230,9 +230,9 @@ export class OnrampApi {
     });
   }
 
-  checkoutSession(sessionId: string, approvedTerms?: ApprovedTerms): Promise<OnrampSession> {
+  checkoutSession(sessionId: string): Promise<OnrampSession> {
     return this.authenticatedRequest(`/onramp/sessions/${sessionId}/checkout`, {
-      body: JSON.stringify(approvedTerms ? { approved_terms: approvedTerms } : {}),
+      body: JSON.stringify({}),
       method: "POST",
     });
   }
