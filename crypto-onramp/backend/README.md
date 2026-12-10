@@ -149,12 +149,6 @@ POST /onramp/sessions/cos_example/checkout
 Authorization: Bearer <session_token>
 ```
 
-If checkout returns HTTP 400 `crypto_onramp_quote_expired`, the backend refreshes the
-quote on the same session with the same OAuth context, then retries checkout once.
-The retry uses the refreshed quote, including any changed amounts or fees.
-A merchant using single-use credentials must obtain a fresh cryptogram if another
-authorization requires one; the sample network-token cryptogram is test-only.
-
 Retrieve, quote, and checkout verify that the session belongs to the customer and mode in the signed session credential. Quote and checkout perform an ownership preflight before the mutation.
 
 ## Testing Link reauthorization

@@ -271,6 +271,9 @@ describe('onramp session routes', () => {
   });
 
   it('stops after a second authentication soft decline without exposing the upstream error', async () => {
+    stripe.retrieveOnrampSession.mockResolvedValueOnce({
+      ...await stripe.retrieveOnrampSession(), metadata: { demo_network_token_brand: 'visa' },
+    });
     stripe.checkoutOnrampSession.mockRejectedValueOnce(Object.assign(
       new Error('Provider detail must not be returned'),
       { statusCode: 402, code: 'authentication_required', decline_code: 'authentication_not_handled' },
@@ -313,12 +316,26 @@ describe('onramp session routes', () => {
     },
   );
 
+  it.each(['authentication_not_handled', 'authentication_required'])(
+    'does not retry authentication soft declines for other payment methods: %s', async (decline_code) => {
+      stripe.checkoutOnrampSession.mockRejectedValueOnce({
+        statusCode: 402, code: 'authentication_required', decline_code,
+      });
+      expect((await checkout()).status).toBe(402);
+      expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
+      expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { statusCode: 400, code: 'authentication_required', decline_code: 'authentication_required' },
     { statusCode: 402, code: 'card_declined', decline_code: 'authentication_required' },
     { statusCode: 402, code: 'authentication_required', decline_code: 'insufficient_funds' },
     { statusCode: 402, code: 'authentication_required' },
   ])('does not retry other authentication/decline combinations: %j', async (error) => {
+    stripe.retrieveOnrampSession.mockResolvedValueOnce({
+      ...await stripe.retrieveOnrampSession(), metadata: { demo_network_token_brand: 'visa' },
+    });
     stripe.checkoutOnrampSession.mockRejectedValueOnce(error);
     expect((await checkout()).status).toBeGreaterThanOrEqual(400);
     expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
