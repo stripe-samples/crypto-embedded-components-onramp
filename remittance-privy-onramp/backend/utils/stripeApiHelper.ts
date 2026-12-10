@@ -10,7 +10,7 @@ const OAUTH_CLIENT_ID = process.env.OAUTH_CLIENT_ID;
 const OAUTH_CLIENT_SECRET = process.env.OAUTH_CLIENT_SECRET;
 const STRIPE_API = 'https://api.stripe.com/v1';
 export const LINK_API = 'https://login.link.com/v1';
-const STRIPE_VERSION = '2025-05-28.preview;crypto_onramp_beta=v2';
+const STRIPE_VERSION = '2026-11-18.preview;crypto_onramp_beta=v2';
 
 export type StripeApiError = {
   code?: string;
