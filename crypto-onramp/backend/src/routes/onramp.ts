@@ -416,8 +416,7 @@ export function createOnrampRouter(
       );
       const brand = ownedSession.metadata?.demo_network_token_brand;
       const useNetworkToken = session.mode === 'test' && (brand === 'visa' || brand === 'mastercard');
-      const onrampSession = await stripeRequest(
-        () =>
+      const checkout = () =>
           stripe.crypto.onrampSessions.checkout(
             sessionId,
             {
@@ -444,9 +443,28 @@ export function createOnrampRouter(
               },
             },
             requestOptions(session.accessToken),
-          ),
-        'session',
-      );
+          );
+      const onrampSession = await stripeRequest(async () => {
+        try {
+          return await checkout();
+        } catch (error) {
+          if (useNetworkToken && stripeStatusCode(error) === 402 && stripeErrorCode(error) === 'authentication_required' &&
+              ['authentication_not_handled', 'authentication_required'].includes(
+                (error as Stripe.errors.StripeCardError).decline_code ?? '',
+              )) {
+            // This sandbox sample reuses the cryptogram. In production, request a fresh
+            // cryptogram from the token provider: the first authorization consumed it.
+            return checkout();
+          }
+          if (stripeStatusCode(error) === 400 && stripeErrorCode(error) === 'crypto_onramp_quote_expired') {
+            await stripe.crypto.onrampSessions.quote(
+              sessionId, {}, requestOptions(session.accessToken),
+            );
+            return checkout(); // Retry once; any further error exits through normal handling.
+          }
+          throw error;
+        }
+      }, 'session');
       assertOwnedOnrampSession(
         onrampSession,
         session.cryptoCustomerId,
