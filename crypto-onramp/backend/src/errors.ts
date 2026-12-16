@@ -82,8 +82,8 @@ function stripeDiagnostics(
 function stripeLog(error: Stripe.errors.StripeError): string {
   return JSON.stringify({
     ...(stripeDiagnostics(error) ?? {}),
-    ...(typeof error.message === 'string' ? { message: error.message } : {}),
-    ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
+    message: error.message,
+    stack: error.stack,
   });
 }
 
