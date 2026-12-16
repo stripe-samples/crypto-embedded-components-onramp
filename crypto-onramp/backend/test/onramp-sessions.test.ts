@@ -95,9 +95,10 @@ describe('onramp session routes', () => {
         message: 'The upstream service could not complete the request.',
         stripe: {
           code: 'rate_limit',
+          raw_type: 'api_error',
           request_id: 'req_example',
+          sdk_type: 'StripeRateLimitError',
           status_code: 429,
-          type: 'StripeRateLimitError',
         },
       },
     });
@@ -109,10 +110,11 @@ describe('onramp session routes', () => {
     expect(JSON.parse(String(logged))).toEqual({
       code: 'rate_limit',
       message: stripeFailure.message,
+      raw_type: 'api_error',
       request_id: 'req_example',
+      sdk_type: 'StripeRateLimitError',
       stack: stripeFailure.stack,
       status_code: 429,
-      type: 'StripeRateLimitError',
     });
 
     for (const output of [JSON.stringify(response.body), String(logged)]) {

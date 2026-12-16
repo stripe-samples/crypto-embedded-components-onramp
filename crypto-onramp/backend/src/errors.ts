@@ -3,7 +3,8 @@ import Stripe from 'stripe';
 
 interface StripeDiagnostics {
   request_id?: string;
-  type?: string;
+  sdk_type?: string;
+  raw_type?: string;
   code?: string;
   status_code?: number;
 }
@@ -68,7 +69,8 @@ function stripeDiagnostics(
     ...(typeof error.requestId === 'string'
       ? { request_id: error.requestId }
       : {}),
-    ...(typeof error.type === 'string' ? { type: error.type } : {}),
+    ...(typeof error.type === 'string' ? { sdk_type: error.type } : {}),
+    ...(typeof error.rawType === 'string' ? { raw_type: error.rawType } : {}),
     ...(typeof error.code === 'string' ? { code: error.code } : {}),
     ...(typeof error.statusCode === 'number'
       ? { status_code: error.statusCode }
@@ -79,14 +81,7 @@ function stripeDiagnostics(
 
 function stripeLog(error: Stripe.errors.StripeError): string {
   return JSON.stringify({
-    ...(typeof error.requestId === 'string'
-      ? { request_id: error.requestId }
-      : {}),
-    ...(typeof error.type === 'string' ? { type: error.type } : {}),
-    ...(typeof error.code === 'string' ? { code: error.code } : {}),
-    ...(typeof error.statusCode === 'number'
-      ? { status_code: error.statusCode }
-      : {}),
+    ...(stripeDiagnostics(error) ?? {}),
     ...(typeof error.message === 'string' ? { message: error.message } : {}),
     ...(typeof error.stack === 'string' ? { stack: error.stack } : {}),
   });

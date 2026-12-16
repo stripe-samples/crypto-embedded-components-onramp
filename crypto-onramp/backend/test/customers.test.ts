@@ -269,7 +269,7 @@ describe('customer routes', () => {
       .set('Authorization', `Bearer ${await sessionToken()}`);
 
     expect(response.status).toBe(502);
-    expect(response.body.error.stripe).toEqual({ type: 'StripeError' });
+    expect(response.body.error.stripe).toEqual({ sdk_type: 'StripeError' });
     log.mockRestore();
   });
 });

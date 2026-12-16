@@ -89,10 +89,12 @@ The backend retrieves current Link OAuth credentials, verifies CryptoCustomer ow
 ```
 
 Error responses may include an allowlisted `error.stripe` object with
-`request_id`, `type`, `code`, and `status_code`; unavailable fields are omitted.
-Stripe messages and stacks are excluded from responses and retained only in
-allowlisted server-side 5xx logs. Response headers, raw payloads, and attached
-resources are never returned or logged.
+`request_id`, `sdk_type`, `raw_type`, `code`, and `status_code`; unavailable
+fields are omitted. `sdk_type` identifies the Stripe SDK exception class, while
+`raw_type` preserves the API error type returned by Stripe. Stripe messages and
+stacks are excluded from responses and retained only in allowlisted server-side
+5xx logs. Response headers, raw payloads, and attached resources are never
+returned or logged.
 
 For explicit returning-user SSO, exchange the session credential for the short-lived SDK token:
 

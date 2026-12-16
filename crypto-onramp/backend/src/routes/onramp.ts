@@ -62,7 +62,7 @@ function stripeApiError(error: unknown, scope?: ResourceScope): ApiError {
         );
       }
   }
-  // Stripe errors can include submitted payment credentials.
+  // Preserve unexpected Stripe errors for allowlisted diagnostics and logging.
   return upstreamApiError(error);
 }
 
@@ -269,7 +269,7 @@ export function createOnrampRouter(
       });
       response.status(200).json({ id: pm.id });
     } catch (error) {
-      // Card validation errors can contain submitted fields; don't log the upstream error.
+      // Expected card validation errors use the safe backend response without diagnostics.
       if (stripeStatusCode(error) === 400 || stripeStatusCode(error) === 402) {
         throw new ApiError(400, 'invalid_request', 'Stripe rejected the test network token details.');
       }
