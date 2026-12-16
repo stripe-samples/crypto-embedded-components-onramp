@@ -88,6 +88,12 @@ The backend retrieves current Link OAuth credentials, verifies CryptoCustomer ow
 {"error":{"code":"invalid_flow_token","message":"The flow token is invalid or expired."}}
 ```
 
+Error responses may include an allowlisted `error.stripe` object with
+`request_id`, `type`, `code`, and `status_code`; unavailable fields are omitted.
+Stripe messages and stacks are excluded from responses and retained only in
+allowlisted server-side 5xx logs. Response headers, raw payloads, and attached
+resources are never returned or logged.
+
 For explicit returning-user SSO, exchange the session credential for the short-lived SDK token:
 
 ```http

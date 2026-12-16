@@ -7,7 +7,7 @@ import {
   retrieveCryptoCustomer,
   retrieveOAuthCredentials,
 } from '../src/routes/link.js';
-import { testConfig } from './fixtures.js';
+import { createStripeError, testConfig } from './fixtures.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -362,6 +362,32 @@ describe('upstream auth requests', () => {
       ).rejects.toMatchObject({ code, statusCode });
     },
   );
+
+  it('preserves the SDK error from Link customer lookup as the cause', async () => {
+    const stripeFailure = createStripeError({ statusCode: 500 });
+    const retrieve = vi.fn(async () => {
+      throw stripeFailure;
+    });
+    const stripeFactory = vi.fn(
+      () =>
+        ({
+          crypto: { customers: { retrieve } },
+        }) as unknown as Stripe,
+    );
+
+    const mapped = await retrieveCryptoCustomer(
+      testConfig,
+      {
+        accessToken: 'liwltoken_example',
+        cryptoCustomerId: 'crc_example',
+        mode: 'test',
+      },
+      stripeFactory,
+    ).catch((error: unknown) => error);
+
+    expect(mapped).toBeInstanceOf(Error);
+    expect((mapped as Error).cause).toBe(stripeFailure);
+  });
 
   it('rejects malformed Link responses without exposing their contents', async () => {
     const fetchImplementation = vi.fn<typeof fetch>(async () =>

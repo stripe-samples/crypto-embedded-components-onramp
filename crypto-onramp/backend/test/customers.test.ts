@@ -1,4 +1,5 @@
 import request from 'supertest';
+import Stripe from 'stripe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/create-app.js';
@@ -6,6 +7,7 @@ import { createJwtService } from '../src/jwt.js';
 import {
   createMockFetch,
   createMockStripeFactory,
+  createStripeError,
   jsonResponse,
   testConfig,
 } from './fixtures.js';
@@ -186,6 +188,38 @@ describe('customer routes', () => {
     expect(expiredAccess.body.error.code).toBe('link_reauthorization_required');
   });
 
+  it('does not expose or log Stripe diagnostics on known 4xx errors', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    stripe.retrieveCustomer.mockRejectedValueOnce(
+      createStripeError({
+        code: 'resource_missing',
+        requestId: 'req_customer_masked',
+        statusCode: 404,
+      }),
+    );
+    const foreignCustomer = await request(app)
+      .get('/customers/crc_example')
+      .set('Authorization', `Bearer ${await sessionToken()}`);
+
+    stripe.listConsumerWallets.mockRejectedValueOnce(
+      createStripeError({
+        message: 'The OAuth access token is invalid.',
+        requestId: 'req_link_masked',
+        statusCode: 403,
+      }),
+    );
+    const expiredAccess = await request(app)
+      .get('/customers/crc_example/wallets')
+      .set('Authorization', `Bearer ${await sessionToken()}`);
+
+    expect(foreignCustomer.body.error.code).toBe('customer_not_authorized');
+    expect(foreignCustomer.body.error).not.toHaveProperty('stripe');
+    expect(expiredAccess.body.error.code).toBe('link_reauthorization_required');
+    expect(expiredAccess.body.error).not.toHaveProperty('stripe');
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   it('forces reauthorization when the test header is sent', async () => {
     const forced = await request(app)
       .get('/customers/crc_example')
@@ -208,8 +242,9 @@ describe('customer routes', () => {
 
   it('does not expose unexpected Stripe errors', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const failure = new Error('private upstream details');
     stripe.listPaymentTokens.mockRejectedValueOnce(
-      new Error('private upstream details'),
+      failure,
     );
     const response = await request(app)
       .get('/customers/crc_example/payment_tokens')
@@ -217,8 +252,24 @@ describe('customer routes', () => {
 
     expect(response.status).toBe(502);
     expect(response.body.error.code).toBe('upstream_error');
+    expect(response.body.error).not.toHaveProperty('stripe');
     expect(JSON.stringify(response.body)).not.toContain('private upstream details');
-    expect(log).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith('Request failed', failure);
+    log.mockRestore();
+  });
+
+  it('omits unavailable Stripe diagnostic fields', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    stripe.listPaymentTokens.mockRejectedValueOnce(
+      new Stripe.errors.StripeError({ message: 'private Stripe details' }),
+    );
+
+    const response = await request(app)
+      .get('/customers/crc_example/payment_tokens')
+      .set('Authorization', `Bearer ${await sessionToken()}`);
+
+    expect(response.status).toBe(502);
+    expect(response.body.error.stripe).toEqual({ type: 'StripeError' });
     log.mockRestore();
   });
 });

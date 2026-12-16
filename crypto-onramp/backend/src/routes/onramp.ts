@@ -63,7 +63,7 @@ function stripeApiError(error: unknown, scope?: ResourceScope): ApiError {
       }
   }
   // Stripe errors can include submitted payment credentials.
-  return upstreamApiError();
+  return upstreamApiError(error);
 }
 
 async function stripeRequest<T>(
@@ -273,7 +273,7 @@ export function createOnrampRouter(
       if (stripeStatusCode(error) === 400 || stripeStatusCode(error) === 402) {
         throw new ApiError(400, 'invalid_request', 'Stripe rejected the test network token details.');
       }
-      throw upstreamApiError();
+      throw upstreamApiError(error);
     }
   });
 
