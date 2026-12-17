@@ -1,9 +1,19 @@
 import type { ErrorRequestHandler } from 'express';
+import Stripe from 'stripe';
+
+interface StripeDiagnostics {
+  request_id?: string;
+  sdk_type: string;
+  raw_type?: string;
+  code?: string;
+  status_code?: number;
+}
 
 export interface ErrorEnvelope {
   error: {
     code: string;
     message: string;
+    stripe?: StripeDiagnostics;
   };
 }
 
@@ -19,7 +29,7 @@ export class ApiError extends Error {
   }
 }
 
-export function upstreamApiError(cause?: unknown): ApiError {
+export function upstreamApiError(cause: unknown): ApiError {
   return new ApiError(
     502,
     'upstream_error',
@@ -52,6 +62,30 @@ function bodyParserApiError(error: unknown): ApiError | undefined {
   );
 }
 
+function stripeDiagnostics(
+  error: Stripe.errors.StripeError,
+): StripeDiagnostics {
+  return {
+    ...(typeof error.requestId === 'string'
+      ? { request_id: error.requestId }
+      : {}),
+    sdk_type: error.type,
+    ...(typeof error.rawType === 'string' ? { raw_type: error.rawType } : {}),
+    ...(typeof error.code === 'string' ? { code: error.code } : {}),
+    ...(typeof error.statusCode === 'number'
+      ? { status_code: error.statusCode }
+      : {}),
+  };
+}
+
+function stripeLog(error: Stripe.errors.StripeError): string {
+  return JSON.stringify({
+    ...stripeDiagnostics(error),
+    message: error.message,
+    stack: error.stack,
+  });
+}
+
 export const errorHandler: ErrorRequestHandler = (
   error,
   _request,
@@ -63,15 +97,24 @@ export const errorHandler: ErrorRequestHandler = (
       ? error
       : (bodyParserApiError(error) ??
         new ApiError(500, 'internal_error', 'The request could not be completed.'));
+  const cause = apiError.cause ?? error;
+  const stripeError =
+    cause instanceof Stripe.errors.StripeError ? cause : undefined;
 
   if (apiError.statusCode >= 500) {
-    console.error('Request failed', apiError.cause ?? error);
+    console.error(
+      'Request failed',
+      stripeError === undefined ? cause : stripeLog(stripeError),
+    );
   }
 
+  const stripe =
+    stripeError === undefined ? undefined : stripeDiagnostics(stripeError);
   const envelope: ErrorEnvelope = {
     error: {
       code: apiError.code,
       message: apiError.message,
+      ...(stripe === undefined ? {} : { stripe }),
     },
   };
 

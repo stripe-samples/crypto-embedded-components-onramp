@@ -61,6 +61,22 @@ POST /onramp/sessions/:session_id/checkout
 
 No real credentials, network calls, or transactions are used by the automated tests.
 
+## Error handling
+
+Errors use this envelope:
+
+```json
+{"error":{"code":"invalid_flow_token","message":"The flow token is invalid or expired."}}
+```
+
+Error responses may include an allowlisted `error.stripe` object with
+`request_id`, `sdk_type`, `raw_type`, `code`, and `status_code`; unavailable
+fields are omitted. `sdk_type` identifies the Stripe SDK exception class, while
+`raw_type` preserves the API error type returned by Stripe. Stripe messages and
+stacks are excluded from responses and retained only in allowlisted server-side
+5xx logs. Stripe response headers, raw payloads, and attached resources are
+never returned or logged.
+
 ## Link authorization
 
 Create a backend-bound Link authorization flow with an email lookup and an optional boolean `livemode` value:
@@ -82,11 +98,7 @@ Content-Type: application/json
 {"crypto_customer_id":"crc_example"}
 ```
 
-The backend retrieves current Link OAuth credentials, verifies CryptoCustomer ownership, and returns only `session_token`. OAuth credentials never enter client responses or backend JWTs. Errors use this envelope:
-
-```json
-{"error":{"code":"invalid_flow_token","message":"The flow token is invalid or expired."}}
-```
+The backend retrieves current Link OAuth credentials, verifies CryptoCustomer ownership, and returns only `session_token`. OAuth credentials never enter client responses or backend JWTs.
 
 For explicit returning-user SSO, exchange the session credential for the short-lived SDK token:
 

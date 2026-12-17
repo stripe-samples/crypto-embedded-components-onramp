@@ -1,4 +1,5 @@
 import request from 'supertest';
+import Stripe from 'stripe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../src/create-app.js';
@@ -6,6 +7,7 @@ import { createJwtService } from '../src/jwt.js';
 import {
   createMockFetch,
   createMockStripeFactory,
+  createStripeApiError,
   testConfig,
 } from './fixtures.js';
 
@@ -75,6 +77,55 @@ describe('onramp session routes', () => {
     name: 'Test Buyer', line1: '1 Test Street', city: 'Test City',
     state: 'CA', postal_code: '94105', country: 'US',
   };
+
+  it('returns and logs only allowlisted Stripe diagnostics', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const stripeFailure = createStripeApiError();
+    stripe.createPaymentMethod.mockRejectedValueOnce(stripeFailure);
+
+    const response = await request(app)
+      .post('/onramp/network-token-payment-methods')
+      .set('Authorization', `Bearer ${await sessionToken()}`)
+      .send(networkTokenDetails);
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: {
+        code: 'upstream_error',
+        message: 'The upstream service could not complete the request.',
+        stripe: {
+          code: 'api_error',
+          raw_type: 'api_error',
+          request_id: 'req_example',
+          sdk_type: 'StripeAPIError',
+          status_code: 500,
+        },
+      },
+    });
+    expect(log).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith('Request failed', expect.any(String));
+    const logged = log.mock.calls[0]![1];
+    expect(JSON.parse(logged)).toEqual({
+      code: 'api_error',
+      message: stripeFailure.message,
+      raw_type: 'api_error',
+      request_id: 'req_example',
+      sdk_type: 'StripeAPIError',
+      stack: stripeFailure.stack,
+      status_code: 500,
+    });
+
+    for (const output of [JSON.stringify(response.body), logged]) {
+      expect(output).not.toContain('stripe-header-sentinel');
+      expect(output).not.toContain('stripe-raw-sentinel');
+      expect(output).not.toContain('pi_resource_sentinel');
+      expect(output).not.toContain('stripe-detail-sentinel');
+    }
+    expect(JSON.stringify(response.body)).not.toContain(stripeFailure.message);
+    expect(JSON.stringify(response.body)).not.toContain(String(stripeFailure.stack));
+    log.mockRestore();
+  });
+
   const purchase = {
     crypto_customer_id: 'crc_example', destination_currency: 'eth',
     destination_network: 'ethereum', source_amount: '10', source_currency: 'usd',
@@ -205,6 +256,27 @@ describe('onramp session routes', () => {
     );
   });
 
+  it('does not expose diagnostics for known unauthorized sessions', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    stripe.retrieveOnrampSession.mockRejectedValueOnce(
+      createStripeApiError({
+        code: 'resource_missing',
+        requestId: 'req_session_masked',
+        statusCode: 404,
+      }),
+    );
+
+    const response = await request(app)
+      .get('/onramp/sessions/cos_example')
+      .set('Authorization', `Bearer ${await sessionToken()}`);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe('session_not_authorized');
+    expect(response.body.error).not.toHaveProperty('stripe');
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
   it.each(['quote', 'checkout'])(
     'blocks %s before mutation when the session belongs to another customer',
     async (operation) => {
@@ -220,6 +292,7 @@ describe('onramp session routes', () => {
 
       expect(response.status).toBe(403);
       expect(response.body.error.code).toBe('session_not_authorized');
+      expect(response.body.error).not.toHaveProperty('stripe');
       expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
       expect(stripe.checkoutOnrampSession).not.toHaveBeenCalled();
     },
@@ -369,6 +442,31 @@ describe('onramp session routes', () => {
     expect(stripe.checkoutOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.quoteOnrampSession.mock.invocationCallOrder[0]!);
     expect(stripe.quoteOnrampSession.mock.invocationCallOrder[0]).toBeLessThan(stripe.checkoutOnrampSession.mock.invocationCallOrder[1]!);
     expect(stripe.createOnrampSession).not.toHaveBeenCalled();
+  });
+
+  it('reports diagnostics from the final failed checkout retry', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const firstFailure = new Stripe.errors.StripeInvalidRequestError({
+      code: 'crypto_onramp_quote_expired',
+      message: 'first-attempt-message',
+      requestId: 'req_first_attempt',
+      statusCode: 400,
+    });
+    const finalFailure = createStripeApiError({ requestId: 'req_final_attempt' });
+    stripe.checkoutOnrampSession
+      .mockRejectedValueOnce(firstFailure)
+      .mockRejectedValueOnce(finalFailure);
+
+    const response = await checkout();
+
+    expect(response.status).toBe(502);
+    expect(response.body.error.stripe.request_id).toBe('req_final_attempt');
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
+    expect(stripe.quoteOnrampSession).toHaveBeenCalledOnce();
+    expect(JSON.parse(log.mock.calls[0]![1]).request_id).toBe(
+      'req_final_attempt',
+    );
+    log.mockRestore();
   });
 
   it.each(['locked quote', 'refresh failure', 'second expiry'])(

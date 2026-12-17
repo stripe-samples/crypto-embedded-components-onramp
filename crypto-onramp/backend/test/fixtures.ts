@@ -1,4 +1,4 @@
-import type Stripe from 'stripe';
+import Stripe from 'stripe';
 import { vi } from 'vitest';
 
 import type { AppConfig } from '../src/config.js';
@@ -22,6 +22,29 @@ export function jsonResponse(body: unknown, status = 200): Response {
     headers: { 'Content-Type': 'application/json' },
     status,
   });
+}
+
+export function createStripeApiError(
+  overrides: Stripe.StripeRawError = {},
+): Stripe.errors.StripeAPIError {
+  const raw = Object.assign(
+    {
+      code: 'api_error',
+      detail: 'stripe-detail-sentinel',
+      headers: { 'x-test-sentinel': 'stripe-header-sentinel' },
+      message: 'stripe-message-sentinel',
+      payment_intent: {
+        id: 'pi_resource_sentinel',
+        object: 'payment_intent',
+      } as Stripe.PaymentIntent,
+      requestId: 'req_example',
+      statusCode: 500,
+      type: 'api_error' as const,
+    },
+    overrides,
+    { raw_sentinel: 'stripe-raw-sentinel' },
+  );
+  return new Stripe.errors.StripeAPIError(raw);
 }
 
 export function createMockFetch() {
