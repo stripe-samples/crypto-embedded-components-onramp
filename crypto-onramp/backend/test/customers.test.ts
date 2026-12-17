@@ -8,6 +8,7 @@ import {
   createMockFetch,
   createMockStripeFactory,
   createStripeApiError,
+  createStripeRateLimitError,
   jsonResponse,
   testConfig,
 } from './fixtures.js';
@@ -199,6 +200,25 @@ describe('customer routes', () => {
     expect(expiredAccess.status).toBe(401);
     expect(expiredAccess.body.error.code).toBe('link_reauthorization_required');
     expect(expiredAccess.body.error).not.toHaveProperty('stripe');
+    expect(log).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it('returns Stripe rate limits as backend 429 errors', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    stripe.listPaymentTokens.mockRejectedValueOnce(
+      createStripeRateLimitError(),
+    );
+
+    const response = await request(app)
+      .get('/customers/crc_example/payment_tokens')
+      .set('Authorization', `Bearer ${await sessionToken()}`);
+
+    expect(response.status).toBe(429);
+    expect(response.body.error).toEqual({
+      code: 'rate_limited',
+      message: 'Too many requests. Please try again later.',
+    });
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
   });

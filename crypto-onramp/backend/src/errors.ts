@@ -30,11 +30,25 @@ export class ApiError extends Error {
 }
 
 export function upstreamApiError(cause: unknown): ApiError {
+  if (
+    cause instanceof Stripe.errors.StripeError &&
+    cause.statusCode === 429
+  ) {
+    return rateLimitedApiError();
+  }
   return new ApiError(
     502,
     'upstream_error',
     'The upstream service could not complete the request.',
     { cause },
+  );
+}
+
+export function rateLimitedApiError(): ApiError {
+  return new ApiError(
+    429,
+    'rate_limited',
+    'Too many requests. Please try again later.',
   );
 }
 

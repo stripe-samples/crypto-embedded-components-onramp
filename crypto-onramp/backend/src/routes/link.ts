@@ -2,7 +2,11 @@ import { Router } from 'express';
 import type Stripe from 'stripe';
 
 import type { AppConfig, ModeConfig } from '../config.js';
-import { ApiError, upstreamApiError } from '../errors.js';
+import {
+  ApiError,
+  rateLimitedApiError,
+  upstreamApiError,
+} from '../errors.js';
 import {
   createStripeClient,
   isInvalidLinkAccessTokenError,
@@ -112,14 +116,19 @@ async function upstreamRequest(
   options: RequestInit,
   fetchImplementation: Fetch,
 ): Promise<Response> {
+  let response: Response;
   try {
-    return await fetchImplementation(url, {
+    response = await fetchImplementation(url, {
       ...options,
       signal: AbortSignal.timeout(UPSTREAM_REQUEST_TIMEOUT_MS),
     });
   } catch (error) {
     throw upstreamApiError(error);
   }
+  if (response.status === 429) {
+    throw rateLimitedApiError();
+  }
+  return response;
 }
 
 export async function createLinkAuthIntent(
