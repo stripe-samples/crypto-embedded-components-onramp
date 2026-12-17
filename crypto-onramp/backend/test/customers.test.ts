@@ -170,25 +170,6 @@ describe('customer routes', () => {
   });
 
   it('maps Stripe customer and authorization failures', async () => {
-    stripe.retrieveCustomer.mockRejectedValueOnce(stripeError(404));
-    const foreignCustomer = await request(app)
-      .get('/customers/crc_example')
-      .set('Authorization', `Bearer ${await sessionToken()}`);
-
-    stripe.listConsumerWallets.mockRejectedValueOnce(
-      stripeError(403, 'The OAuth access token is invalid.'),
-    );
-    const expiredAccess = await request(app)
-      .get('/customers/crc_example/wallets')
-      .set('Authorization', `Bearer ${await sessionToken()}`);
-
-    expect(foreignCustomer.status).toBe(403);
-    expect(foreignCustomer.body.error.code).toBe('customer_not_authorized');
-    expect(expiredAccess.status).toBe(401);
-    expect(expiredAccess.body.error.code).toBe('link_reauthorization_required');
-  });
-
-  it('does not expose or log Stripe diagnostics on known 4xx errors', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stripe.retrieveCustomer.mockRejectedValueOnce(
       createStripeError({
@@ -212,8 +193,10 @@ describe('customer routes', () => {
       .get('/customers/crc_example/wallets')
       .set('Authorization', `Bearer ${await sessionToken()}`);
 
+    expect(foreignCustomer.status).toBe(403);
     expect(foreignCustomer.body.error.code).toBe('customer_not_authorized');
     expect(foreignCustomer.body.error).not.toHaveProperty('stripe');
+    expect(expiredAccess.status).toBe(401);
     expect(expiredAccess.body.error.code).toBe('link_reauthorization_required');
     expect(expiredAccess.body.error).not.toHaveProperty('stripe');
     expect(log).not.toHaveBeenCalled();

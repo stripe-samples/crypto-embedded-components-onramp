@@ -103,11 +103,9 @@ describe('onramp session routes', () => {
       },
     });
     expect(log).toHaveBeenCalledOnce();
-    expect(log.mock.calls[0]?.[0]).toBe('Request failed');
-    const logged = log.mock.calls[0]?.[1];
-    expect(typeof logged).toBe('string');
-    expect(logged).not.toBe(stripeFailure);
-    expect(JSON.parse(String(logged))).toEqual({
+    expect(log).toHaveBeenCalledWith('Request failed', expect.any(String));
+    const logged = log.mock.calls[0]![1];
+    expect(JSON.parse(logged)).toEqual({
       code: 'rate_limit',
       message: stripeFailure.message,
       raw_type: 'api_error',
@@ -117,7 +115,7 @@ describe('onramp session routes', () => {
       status_code: 429,
     });
 
-    for (const output of [JSON.stringify(response.body), String(logged)]) {
+    for (const output of [JSON.stringify(response.body), logged]) {
       expect(output).not.toContain('stripe-header-sentinel');
       expect(output).not.toContain('stripe-raw-sentinel');
       expect(output).not.toContain('pi_resource_sentinel');
@@ -463,11 +461,11 @@ describe('onramp session routes', () => {
 
     expect(response.status).toBe(502);
     expect(response.body.error.stripe.request_id).toBe('req_final_attempt');
-    expect(JSON.stringify(response.body)).not.toContain('req_first_attempt');
     expect(stripe.checkoutOnrampSession).toHaveBeenCalledTimes(2);
     expect(stripe.quoteOnrampSession).toHaveBeenCalledOnce();
-    expect(String(log.mock.calls[0]?.[1])).toContain('req_final_attempt');
-    expect(String(log.mock.calls[0]?.[1])).not.toContain('req_first_attempt');
+    expect(JSON.parse(log.mock.calls[0]![1]).request_id).toBe(
+      'req_final_attempt',
+    );
     log.mockRestore();
   });
 

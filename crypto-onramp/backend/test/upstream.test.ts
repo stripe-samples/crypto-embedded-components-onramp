@@ -375,18 +375,17 @@ describe('upstream auth requests', () => {
         }) as unknown as Stripe,
     );
 
-    const mapped = await retrieveCryptoCustomer(
-      testConfig,
-      {
-        accessToken: 'liwltoken_example',
-        cryptoCustomerId: 'crc_example',
-        mode: 'test',
-      },
-      stripeFactory,
-    ).catch((error: unknown) => error);
-
-    expect(mapped).toBeInstanceOf(Error);
-    expect((mapped as Error).cause).toBe(stripeFailure);
+    await expect(
+      retrieveCryptoCustomer(
+        testConfig,
+        {
+          accessToken: 'liwltoken_example',
+          cryptoCustomerId: 'crc_example',
+          mode: 'test',
+        },
+        stripeFactory,
+      ),
+    ).rejects.toMatchObject({ cause: stripeFailure });
   });
 
   it('rejects malformed Link responses without exposing their contents', async () => {
