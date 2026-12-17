@@ -24,12 +24,12 @@ export function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-export function createStripeError(
+export function createStripeApiError(
   overrides: Stripe.StripeRawError = {},
-): Stripe.errors.StripeRateLimitError {
+): Stripe.errors.StripeAPIError {
   const raw = Object.assign(
     {
-      code: 'rate_limit',
+      code: 'api_error',
       detail: 'stripe-detail-sentinel',
       headers: { 'x-test-sentinel': 'stripe-header-sentinel' },
       message: 'stripe-message-sentinel',
@@ -38,13 +38,13 @@ export function createStripeError(
         object: 'payment_intent',
       } as Stripe.PaymentIntent,
       requestId: 'req_example',
-      statusCode: 429,
+      statusCode: 500,
       type: 'api_error' as const,
     },
     overrides,
     { raw_sentinel: 'stripe-raw-sentinel' },
   );
-  return new Stripe.errors.StripeRateLimitError(raw);
+  return new Stripe.errors.StripeAPIError(raw);
 }
 
 export function createMockFetch() {

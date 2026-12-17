@@ -7,7 +7,7 @@ import { createJwtService } from '../src/jwt.js';
 import {
   createMockFetch,
   createMockStripeFactory,
-  createStripeError,
+  createStripeApiError,
   testConfig,
 } from './fixtures.js';
 
@@ -80,7 +80,7 @@ describe('onramp session routes', () => {
 
   it('returns and logs only allowlisted Stripe diagnostics', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const stripeFailure = createStripeError();
+    const stripeFailure = createStripeApiError();
     stripe.createPaymentMethod.mockRejectedValueOnce(stripeFailure);
 
     const response = await request(app)
@@ -94,11 +94,11 @@ describe('onramp session routes', () => {
         code: 'upstream_error',
         message: 'The upstream service could not complete the request.',
         stripe: {
-          code: 'rate_limit',
+          code: 'api_error',
           raw_type: 'api_error',
           request_id: 'req_example',
-          sdk_type: 'StripeRateLimitError',
-          status_code: 429,
+          sdk_type: 'StripeAPIError',
+          status_code: 500,
         },
       },
     });
@@ -106,13 +106,13 @@ describe('onramp session routes', () => {
     expect(log).toHaveBeenCalledWith('Request failed', expect.any(String));
     const logged = log.mock.calls[0]![1];
     expect(JSON.parse(logged)).toEqual({
-      code: 'rate_limit',
+      code: 'api_error',
       message: stripeFailure.message,
       raw_type: 'api_error',
       request_id: 'req_example',
-      sdk_type: 'StripeRateLimitError',
+      sdk_type: 'StripeAPIError',
       stack: stripeFailure.stack,
-      status_code: 429,
+      status_code: 500,
     });
 
     for (const output of [JSON.stringify(response.body), logged]) {
@@ -259,7 +259,7 @@ describe('onramp session routes', () => {
   it('does not expose diagnostics for known unauthorized sessions', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stripe.retrieveOnrampSession.mockRejectedValueOnce(
-      createStripeError({
+      createStripeApiError({
         code: 'resource_missing',
         requestId: 'req_session_masked',
         statusCode: 404,
@@ -452,7 +452,7 @@ describe('onramp session routes', () => {
       requestId: 'req_first_attempt',
       statusCode: 400,
     });
-    const finalFailure = createStripeError({ requestId: 'req_final_attempt' });
+    const finalFailure = createStripeApiError({ requestId: 'req_final_attempt' });
     stripe.checkoutOnrampSession
       .mockRejectedValueOnce(firstFailure)
       .mockRejectedValueOnce(finalFailure);

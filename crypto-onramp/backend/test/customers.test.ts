@@ -7,7 +7,7 @@ import { createJwtService } from '../src/jwt.js';
 import {
   createMockFetch,
   createMockStripeFactory,
-  createStripeError,
+  createStripeApiError,
   jsonResponse,
   testConfig,
 } from './fixtures.js';
@@ -172,7 +172,7 @@ describe('customer routes', () => {
   it('maps Stripe customer and authorization failures', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stripe.retrieveCustomer.mockRejectedValueOnce(
-      createStripeError({
+      createStripeApiError({
         code: 'resource_missing',
         requestId: 'req_customer_masked',
         statusCode: 404,
@@ -183,7 +183,7 @@ describe('customer routes', () => {
       .set('Authorization', `Bearer ${await sessionToken()}`);
 
     stripe.listConsumerWallets.mockRejectedValueOnce(
-      createStripeError({
+      createStripeApiError({
         message: 'The OAuth access token is invalid.',
         requestId: 'req_link_masked',
         statusCode: 403,

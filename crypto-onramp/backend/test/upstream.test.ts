@@ -7,7 +7,7 @@ import {
   retrieveCryptoCustomer,
   retrieveOAuthCredentials,
 } from '../src/routes/link.js';
-import { createStripeError, testConfig } from './fixtures.js';
+import { createStripeApiError, testConfig } from './fixtures.js';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -364,7 +364,7 @@ describe('upstream auth requests', () => {
   );
 
   it('preserves the SDK error from Link customer lookup as the cause', async () => {
-    const stripeFailure = createStripeError({ statusCode: 500 });
+    const stripeFailure = createStripeApiError();
     const retrieve = vi.fn(async () => {
       throw stripeFailure;
     });
