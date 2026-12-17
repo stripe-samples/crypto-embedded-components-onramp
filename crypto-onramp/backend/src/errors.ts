@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 
 interface StripeDiagnostics {
   request_id?: string;
-  sdk_type?: string;
+  sdk_type: string;
   raw_type?: string;
   code?: string;
   status_code?: number;
@@ -64,24 +64,23 @@ function bodyParserApiError(error: unknown): ApiError | undefined {
 
 function stripeDiagnostics(
   error: Stripe.errors.StripeError,
-): StripeDiagnostics | undefined {
-  const diagnostics: StripeDiagnostics = {
+): StripeDiagnostics {
+  return {
     ...(typeof error.requestId === 'string'
       ? { request_id: error.requestId }
       : {}),
-    ...(typeof error.type === 'string' ? { sdk_type: error.type } : {}),
+    sdk_type: error.type,
     ...(typeof error.rawType === 'string' ? { raw_type: error.rawType } : {}),
     ...(typeof error.code === 'string' ? { code: error.code } : {}),
     ...(typeof error.statusCode === 'number'
       ? { status_code: error.statusCode }
       : {}),
   };
-  return Object.keys(diagnostics).length > 0 ? diagnostics : undefined;
 }
 
 function stripeLog(error: Stripe.errors.StripeError): string {
   return JSON.stringify({
-    ...(stripeDiagnostics(error) ?? {}),
+    ...stripeDiagnostics(error),
     message: error.message,
     stack: error.stack,
   });
