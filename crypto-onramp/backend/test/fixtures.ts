@@ -47,6 +47,16 @@ export function createStripeApiError(
   return new Stripe.errors.StripeAPIError(raw);
 }
 
+export function createStripeRateLimitError(): Stripe.errors.StripeRateLimitError {
+  return new Stripe.errors.StripeRateLimitError({
+    code: 'rate_limit',
+    message: 'Stripe rate limit sentinel',
+    requestId: 'req_rate_limit',
+    statusCode: 429,
+    type: 'api_error',
+  });
+}
+
 export function createMockFetch() {
   return vi.fn(async (input: string | URL | Request, _init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);

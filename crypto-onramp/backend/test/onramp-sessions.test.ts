@@ -8,6 +8,7 @@ import {
   createMockFetch,
   createMockStripeFactory,
   createStripeApiError,
+  createStripeRateLimitError,
   testConfig,
 } from './fixtures.js';
 
@@ -145,6 +146,23 @@ describe('onramp session routes', () => {
       billing_details: { name: 'Test Buyer', address: {
         line1: '1 Test Street', city: 'Test City', state: 'CA', postal_code: '94105', country: 'US',
       } },
+    });
+  });
+
+  it('returns network-token rate limits as backend 429 errors', async () => {
+    stripe.createPaymentMethod.mockRejectedValueOnce(
+      createStripeRateLimitError(),
+    );
+
+    const response = await request(app)
+      .post('/onramp/network-token-payment-methods')
+      .set('Authorization', `Bearer ${await sessionToken()}`)
+      .send(networkTokenDetails);
+
+    expect(response.status).toBe(429);
+    expect(response.body.error).toEqual({
+      code: 'rate_limited',
+      message: 'Too many requests. Please try again later.',
     });
   });
 
@@ -467,6 +485,22 @@ describe('onramp session routes', () => {
       'req_final_attempt',
     );
     log.mockRestore();
+  });
+
+  it('returns checkout rate limits without retrying', async () => {
+    stripe.checkoutOnrampSession.mockRejectedValueOnce(
+      createStripeRateLimitError(),
+    );
+
+    const response = await checkout();
+
+    expect(response.status).toBe(429);
+    expect(response.body.error).toEqual({
+      code: 'rate_limited',
+      message: 'Too many requests. Please try again later.',
+    });
+    expect(stripe.checkoutOnrampSession).toHaveBeenCalledOnce();
+    expect(stripe.quoteOnrampSession).not.toHaveBeenCalled();
   });
 
   it.each(['locked quote', 'refresh failure', 'second expiry'])(

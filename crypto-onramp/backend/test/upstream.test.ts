@@ -52,6 +52,7 @@ describe('upstream auth requests', () => {
     [400, 403, 'link_sso_unavailable'],
     [404, 404, 'link_account_not_found'],
     [409, 409, 'link_reauthorization_required'],
+    [429, 429, 'rate_limited'],
     [500, 502, 'upstream_error'],
   ])(
     'maps Link auth-intent status %s to %s %s',
@@ -201,7 +202,7 @@ describe('upstream auth requests', () => {
   it.each([
     [403, 401, 'link_authorization_required'],
     [404, 401, 'link_authorization_required'],
-    [429, 502, 'upstream_error'],
+    [429, 429, 'rate_limited'],
   ])(
     'maps Link token status %s to %s %s',
     async (upstreamStatus, statusCode, code) => {

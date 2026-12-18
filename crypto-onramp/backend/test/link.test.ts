@@ -7,6 +7,7 @@ import { createJwtService } from '../src/jwt.js';
 import {
   createMockFetch,
   createMockStripeFactory,
+  createStripeRateLimitError,
   jsonResponse,
   testConfig,
 } from './fixtures.js';
@@ -158,6 +159,25 @@ describe('Link routes', () => {
     const payload = decodeJwt(firstResponse.body.session_token);
     expect(payload).not.toHaveProperty('access_token');
     expect(payload).not.toHaveProperty('refresh_token');
+  });
+
+  it('returns Stripe rate limits as backend 429 errors', async () => {
+    stripe.retrieveCustomer.mockRejectedValueOnce(createStripeRateLimitError());
+    const flowToken = await jwt.issueFlowToken({
+      authIntentId: 'lai_example',
+      mode: 'test',
+    });
+
+    const response = await request(app)
+      .post('/link/auth_intent/complete')
+      .set('Authorization', `Bearer ${flowToken}`)
+      .send({ crypto_customer_id: 'crc_example' });
+
+    expect(response.status).toBe(429);
+    expect(response.body.error).toEqual({
+      code: 'rate_limited',
+      message: 'Too many requests. Please try again later.',
+    });
   });
 
   it.each([
